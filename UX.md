@@ -160,10 +160,10 @@ run, `circle-dot.svg` for a one-shot `at` run, `pause.svg` for a paused job,
 and `check` / `alert-triangle` for fired / failed outcomes. Every icon has a
 text label alongside it — colour is never the only cue.
 
-The card opens on **Upcoming**, a date-grouped list spanning every merged day,
-ordered from today forward, so tomorrow's automation is visible without paging;
-older runs from the lookback window follow under one **Earlier** header, newest
-first, so scrolling reveals progressively older events (their outcomes stay
+The card opens on **Upcoming**, a date-grouped list spanning every merged day.
+It is newest-first throughout: future days run from the latest back to today,
+and older runs from the lookback window continue backwards under one **Earlier**
+header, so scrolling down always reveals earlier events (their outcomes stay
 visible). **Day** restores the single-day view with chevrons and **Today**. A row of source tabs
 (`All · OpenCode · Google · Local …`) carries live counts and filters the list;
 picking the active source again clears it. Fired runs dim to 55% and append

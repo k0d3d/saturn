@@ -135,7 +135,7 @@ Scheduled **OpenCode automations** appear in the Events card as derived,
 read-only entries. Lucide stroke icons mark schedule type (recurring vs
 one-shot), paused state, and outcome (`Fired`, `Failed`); fired runs dim and
 failures tint urgent. The card opens on an **Upcoming** view that groups events
-across all merged days, with a **Day** view and **Today** shortcut still there.
+across all merged days, newest first, with a **Day** view and **Today** shortcut still there.
 Source tabs (`All`, `OpenCode`, `Google`, `Local`, …) show live counts and
 filter the list. A failure in the last day raises the card's attention dot.
 They are pulled from OpenCode's local database every few minutes and are never

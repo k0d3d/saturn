@@ -274,8 +274,9 @@ function eventRows(days, view, date, now) {
         });
         (d.date >= today ? futureDays : pastDays).push(rows);
     });
-    // Past days run newest first, so scrolling down reveals progressively
-    // older events. Their rows share one "Earlier" header.
+    // Newest first everywhere: scrolling down reveals earlier events, with no
+    // direction flip between the upcoming and Earlier sections.
+    futureDays.reverse();
     pastDays.reverse();
     var future = [].concat.apply([], futureDays);
     var past = [].concat.apply([], pastDays);
