@@ -13,7 +13,8 @@ class SettingsTest(unittest.TestCase):
                 'batch': 20,
                 'timeout': 120,
                 'prompt': '',
-            }
+            },
+            'automations': {'enabled': True},
         })
 
     def test_normalise_fills_missing_and_invalid_fields_but_keeps_valid_choices(self):
@@ -30,6 +31,11 @@ class SettingsTest(unittest.TestCase):
 
     def test_an_empty_schedule_is_valid(self):
         self.assertEqual(settings.normalise({'llm': {'hours': []}})['llm']['hours'], [])
+
+    def test_automations_can_be_switched_off_through_settings(self):
+        self.assertTrue(settings.normalise({})['automations']['enabled'])
+        self.assertFalse(settings.normalise({'automations': {'enabled': False}})['automations']['enabled'])
+        self.assertTrue(settings.normalise({'automations': None})['automations']['enabled'])
 
     def test_fresh_and_migrated_workspaces_both_carry_settings(self):
         import initialize

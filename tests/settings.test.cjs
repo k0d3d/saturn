@@ -16,6 +16,7 @@ test("fresh settings enable a lean DeepSeek schedule", () => {
       timeout: 120,
       prompt: "",
     },
+    automations: {enabled: true},
   });
 });
 
@@ -30,6 +31,15 @@ test("normalise fills missing and invalid fields but keeps valid choices", () =>
   assert.equal(value.llm.timeout, 120);
   assert.deepEqual(JSON.parse(JSON.stringify(context.normalise(null))).llm.hours, [9, 18]);
   assert.equal(context.normalise({llm: null}).llm.enabled, true);
+});
+
+test("automations can be switched off through settings", () => {
+  assert.equal(JSON.parse(JSON.stringify(context.normalise({}))).automations.enabled, true);
+  assert.equal(JSON.parse(JSON.stringify(context.normalise({automations: {enabled: false}}))).automations.enabled, false);
+  assert.equal(JSON.parse(JSON.stringify(context.normalise({automations: null}))).automations.enabled, true);
+  const logic = vm.createContext({});
+  vm.runInContext(fs.readFileSync("Logic.js", "utf8"), logic);
+  assert.deepEqual(JSON.parse(JSON.stringify(logic.fresh().settings)).automations, {enabled: true});
 });
 
 test("an empty schedule is a valid way to disable the pass", () => {

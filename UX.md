@@ -152,6 +152,26 @@ Those tags are the graph nodes, so refining them also redraws `CONNECTED`. The
 schedule and model live in `workspace.settings.llm` until a settings screen
 exists.
 
+## Events card
+
+Provider events stay as they are. OpenCode automations join them as derived
+entries with Lucide stroke icons: `repeat.svg` for a recurring `every`/`cron`
+run, `circle-dot.svg` for a one-shot `at` run, `pause.svg` for a paused job,
+and `check` / `alert-triangle` for fired / failed outcomes. Every icon has a
+text label alongside it — colour is never the only cue.
+
+The card opens on **Upcoming**, a date-grouped list spanning every merged day,
+ordered from today forward, so tomorrow's automation is visible without paging;
+older runs from the lookback window follow under one **Earlier** header, newest
+first, so scrolling reveals progressively older events (their outcomes stay
+visible). **Day** restores the single-day view with chevrons and **Today**. A row of source tabs
+(`All · OpenCode · Google · Local …`) carries live counts and filters the list;
+picking the active source again clears it. Fired runs dim to 55% and append
+their outcome to the OpenCode label; a failed run keeps the urgent tint and
+raises the card's attention dot for a day. Derived rows are read-only: no
+archive glyph, no calendar hand-off, and they never touch `workspace.json` or a
+synced provider.
+
 ## Notepad card
 
 Current shared hierarchy: all workspace cards use the same subdued surface.

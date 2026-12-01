@@ -11,7 +11,8 @@ function calendarOverlay(events, feed, source) {
 }
 function defaultSettings() {
     return {llm: {enabled: true, model: "opencode/deepseek-v4.1-flash-free",
-                  hours: [9, 18], batch: 20, timeout: 120, prompt: ""}};
+                  hours: [9, 18], batch: 20, timeout: 120, prompt: ""},
+            automations: {enabled: true}};
 }
 function fresh() {
     return {version: 2, tasks: [], notes: {}, notesV2: [], events: [], activity: {},
@@ -224,4 +225,108 @@ function calendarDays(feed) {
         return {date: d.toISOString().slice(0, 10), label: day.date_label,
                 events: (day.events || []).filter(e => typeof e.start_ms === "number" && typeof e.end_ms === "number").slice().sort((a,b) => a.start_ms - b.start_ms)};
     });
+}
+// Give every agenda row a real source label so the Events card can filter
+// without guessing from an email address or a calendar name.
+function withSource(rows, provider) {
+    return (Array.isArray(rows) ? rows : []).map(function(e) {
+        if (!e || typeof e !== "object") return e;
+        var source = e.source || (e.localId ? "local"
+                     : provider === "google" ? "google"
+                     : provider === "caldav" ? "caldav" : "omacal");
+        return Object.assign({}, e, {source: source});
+    });
+}
+// "day" keeps the card's original single-day list; "upcoming" flattens every
+// merged day into one date-grouped list so tomorrow's events are visible.
+function eventRows(days, view, date, now) {
+    var source = Array.isArray(days) ? days : [];
+    var label = function(rows) {
+        return (rows || []).map(function(e) { return Object.assign({}, e, {source: e.source || "other"}); });
+    };
+    if (view === "day") {
+        var found = source.find(function(d) { return d.date === date; }) || source[0];
+        if (!found) return [];
+        return label(found.events).sort(function(a, b) {
+            if (!!a.all_day !== !!b.all_day) return a.all_day ? -1 : 1;
+            return (a.start_ms - b.start_ms);
+        }).map(function(e) {
+            return Object.assign({}, e, {groupStart: false, dayLabel: "", dayDate: found.date});
+        });
+    }
+    // Group by day first. A day's events never interleave with another day's,
+    // even when an all-day event sorts earlier than yesterday's timed event.
+    var current = now === undefined ? Date.now() : now;
+    var today = dayKey(current);
+    var orderedDays = source.slice().sort(function(a, b) { return a.date.localeCompare(b.date); });
+    var futureDays = [], pastDays = [];
+    orderedDays.forEach(function(d) {
+        var rows = label(d.events).sort(function(a, b) {
+            if (!!a.all_day !== !!b.all_day) return a.all_day ? -1 : 1;
+            return (a.start_ms - b.start_ms);
+        }).map(function(e, index) {
+            return Object.assign({}, e, {
+                dayDate: d.date, dayLabel: d.label || d.date,
+                groupLabel: d.label || d.date,
+                groupStart: index === 0,
+                earlier: d.date < today
+            });
+        });
+        (d.date >= today ? futureDays : pastDays).push(rows);
+    });
+    // Past days run newest first, so scrolling down reveals progressively
+    // older events. Their rows share one "Earlier" header.
+    pastDays.reverse();
+    var future = [].concat.apply([], futureDays);
+    var past = [].concat.apply([], pastDays);
+    past.forEach(function(row) { row.groupStart = false; });
+    if (past.length) {
+        past[0].groupLabel = "Earlier";
+        past[0].groupStart = true;
+    }
+    return future.concat(past).slice(0, 80);
+}
+function eventCounts(rows) {
+    var counts = {all: 0};
+    (Array.isArray(rows) ? rows : []).forEach(function(row) {
+        counts.all++;
+        var key = row.source || "other";
+        counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+}
+function filterEvents(rows, filter) {
+    if (!filter || filter === "all") return (Array.isArray(rows) ? rows : []).slice();
+    return (Array.isArray(rows) ? rows : []).filter(function(row) {
+        return (row.source || "other") === filter;
+    });
+}
+// OpenCode automation rows are derived, never persisted: merge them onto the
+// provider's days, creating any missing day entries so a bot that runs on an
+// otherwise empty day is still visible.
+function mergeAutomationDays(days, rows) {
+    var out = (Array.isArray(days) ? days : []).map(function(d) {
+        return {date: d.date, label: d.label, events: (d.events || []).slice()};
+    });
+    var byDate = {};
+    out.forEach(function(d) { byDate[d.date] = d; });
+    (Array.isArray(rows) ? rows : []).forEach(function(row) {
+        if (!row || typeof row.start_ms !== "number") return;
+        var key = dayKey(row.start_ms);
+        if (!byDate[key]) {
+            var d = new Date(key + "T12:00:00Z");
+            // Matches the shell's "ddd d MMM" labels without depending on
+            // locale data, which sandboxed JS contexts do not have.
+            byDate[key] = {date: key,
+                label: ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getUTCDay()] + " "
+                        + d.getUTCDate() + " "
+                        + ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getUTCMonth()],
+                events: []};
+            out.push(byDate[key]);
+        }
+        byDate[key].events.push(Object.assign({}, row));
+    });
+    out.sort(function(a, b) { return a.date.localeCompare(b.date); });
+    out.forEach(function(d) { d.events.sort(function(a, b) { return a.start_ms - b.start_ms; }); });
+    return out;
 }

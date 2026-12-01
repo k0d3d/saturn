@@ -104,11 +104,27 @@ PanelWindow {
         }
     }
     readonly property int taskAttention: Visual.attention(dash.store.tasks, dash.store.today, 0).level
+    readonly property int eventAttention: Visual.automationAttention(dash.store.automationRows, dash.store.now).level
     readonly property var dayNotes: {
         store.revision;
         return store.notesForDay(store.noteDay);
     }
     property string calendarDate: store.calendarToday
+    property string eventView: "upcoming"
+    property string eventSourceFilter: "all"
+    readonly property var eventRows: Logic.eventRows(dash.store.agendaDays, dash.eventView, dash.calendarDate, dash.store.now)
+    readonly property var eventCounts: Logic.eventCounts(dash.eventRows)
+    readonly property var visibleEvents: Logic.filterEvents(dash.eventRows, dash.eventSourceFilter)
+    readonly property var eventSourceTabs: {
+        var counts = dash.eventCounts;
+        var labels = {opencode: "OpenCode", google: "Google", local: "Local", caldav: "CalDAV", omacal: "Calendar", other: "Other"};
+        var tabs = [{key: "all", label: "All", count: counts.all || 0}];
+        for (var key in counts) {
+            if (key !== "all" && counts[key] > 0)
+                tabs.push({key: key, label: labels[key] || key, count: counts[key]});
+        }
+        return tabs;
+    }
     readonly property int calendarIndex: store.agendaDays.findIndex(d => d.date === dash.calendarDate)
     readonly property var calendarDay: store.agendaDays[Math.max(0, calendarIndex)] || null
     readonly property var baseRows: Logic.tasksInView(dash.store.tasks, dash.taskView, dash.store.today)
@@ -421,6 +437,8 @@ PanelWindow {
             selectedTaskId: dash.selectedTaskId,
             taskTag: dash.taskTag,
             calendarDate: dash.calendarDate,
+            eventView: dash.eventView,
+            eventSourceFilter: dash.eventSourceFilter,
             noteDay: dash.store.noteDay,
             insights: dash.insights,
             connectionsOpen: dash.connectionsOpen,
@@ -438,6 +456,12 @@ PanelWindow {
         dash.selectedTaskId = saved.selectedTaskId || "";
         dash.taskTag = saved.taskTag || "";
         dash.calendarDate = saved.calendarDate || dash.store.calendarToday;
+        dash.eventView = saved.eventView === "day" ? "day" : "upcoming";
+        dash.eventSourceFilter = saved.eventSourceFilter || "all";
+        // A stale saved day hid fresh events; snap back to today when it exists.
+        if (dash.calendarDate < dash.store.calendarToday
+                && dash.store.agendaDays.some(d => d.date === dash.store.calendarToday))
+            dash.calendarDate = dash.store.calendarToday;
         dash.store.noteDay = saved.noteDay || dash.store.today;
         dash.frosted = saved.frosted !== false;
         dash.focusedCard = saved.focusedCard || "";
@@ -1731,16 +1755,38 @@ PanelWindow {
                     }
                 }
                 Card {
-                    role: "events"; volume: Visual.volume(dash.calendarDay ? dash.calendarDay.events.length : 0)
+                    role: "events"; volume: Visual.volume(dash.visibleEvents.length)
+                    attention: dash.eventAttention
                     color: theme.events
                     x: workspaceGrid.sx("events"); y: workspaceGrid.sy("events")
                     width: workspaceGrid.sw("events"); height: workspaceGrid.sh("events")
                     z: dash.focusedCard === "events" ? 10 : 0
                     enabled: !dash.focusedCard || dash.focusedCard === "events"
                     ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 24; anchors.topMargin: 35; spacing: 16
+                        anchors.fill: parent; anchors.margins: 24; anchors.topMargin: 35; spacing: 12
                         CardHeading { Layout.fillWidth: true; icon: "calendar"; text: "Events" }
                         RowLayout {
+                            spacing: 14
+                            Tab { text: "Upcoming " + dash.eventRows.length; selected: dash.eventView === "upcoming"; onClicked: dash.eventView = "upcoming" }
+                            Tab { text: "Day"; selected: dash.eventView === "day"; onClicked: dash.eventView = "day" }
+                            Item { Layout.fillWidth: true }
+                            Label { visible: dash.eventView === "upcoming"; text: "Next " + dash.store.agendaDays.length + " days"; font.pixelSize: 12; opacity: 0.55 }
+                        }
+                        RowLayout {
+                            spacing: 12
+                            Repeater {
+                                model: dash.eventSourceTabs
+                                Tab {
+                                    required property var modelData
+                                    text: modelData.label + " " + modelData.count
+                                    selected: dash.eventSourceFilter === modelData.key
+                                    onClicked: dash.eventSourceFilter = (dash.eventSourceFilter === modelData.key && modelData.key !== "all") ? "all" : modelData.key
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            visible: dash.eventView === "day"
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 3
                                 Label { Layout.fillWidth: true; visible: !!dash.calendarDay; text: dash.calendarDay ? Qt.formatDate(new Date(dash.calendarDay.date + "T12:00:00"), "dddd") : ""; font.pixelSize: 14; font.weight: Font.DemiBold }
@@ -1749,32 +1795,55 @@ PanelWindow {
                             Glyph { objectName: "dashboard-previous"; text: "‹"; enabled: dash.calendarIndex > 0; onClicked: dash.moveDay(-1) }
                             Glyph { objectName: "dashboard-next"; text: "›"; enabled: dash.calendarIndex < dash.store.agendaDays.length - 1; onClicked: dash.moveDay(1) }
                         }
-                        Tab { text: "Today"; visible: dash.calendarDate !== dash.store.calendarToday; onClicked: dash.calendarDate = dash.store.calendarToday }
+                        Tab { text: "Today"; visible: dash.eventView === "day" && dash.calendarDate !== dash.store.calendarToday; onClicked: dash.calendarDate = dash.store.calendarToday }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 6
                             Entry { id: eventTitle; Layout.fillWidth: true; maximumLength: 256; placeholderText: "＋  Add an event"; onAccepted: dash.submitEvent() }
                             Entry { id: eventStart; Layout.fillWidth: true; maximumLength: 32; placeholderText: "Starts (optional) · Enter to add"; onAccepted: dash.submitEvent() }
                         }
                         ListView {
-                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 14
-                            model: dash.calendarDay ? dash.calendarDay.events : []
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
+                            model: dash.visibleEvents
                             ScrollBar.vertical: ScrollBar {}
                             delegate: AbstractButton {
                                 id: eventLink
                                 objectName: "event-open"
                                 required property var modelData
-                                width: ListView.view.width; height: 102; padding: 13
+                                width: ListView.view.width; height: eventLink.modelData.groupStart ? 118 : 96; padding: 13
                                 hoverEnabled: true
+                                opacity: (eventLink.modelData.outcome === "fired" || eventLink.modelData.paused) ? 0.55 : 1
                                 Accessible.name: "Open calendar: " + (modelData.title || "Untitled event")
-                                onClicked: dash.store.openCalendar(dash.calendarDate)
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                ToolTip.visible: hovered; ToolTip.text: "Open full calendar"
+                                onClicked: if (eventLink.modelData.source !== "opencode") dash.store.openCalendar(dash.calendarDate)
+                                HoverHandler { cursorShape: eventLink.modelData.source === "opencode" ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                                ToolTip.visible: hovered; ToolTip.text: eventLink.modelData.source === "opencode" ? "OpenCode automation · derived, read-only" : "Open full calendar"
                                 background: Rectangle { radius: 3; color: eventLink.hovered ? theme.hover : theme.raised }
-                                contentItem: ColumnLayout {
-                                    spacing: 7
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.title || "Untitled event"; font.weight: Font.Medium; font.pixelSize: 16; wrapMode: Text.Wrap; maximumLineCount: 2 }
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.all_day ? "All day" : dash.eventClock(eventLink.modelData.start_ms) + " – " + dash.eventClock(eventLink.modelData.end_ms); font.pixelSize: 12; opacity: 0.7 }
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.calendar || ""; font.pixelSize: 11; opacity: 0.55 }
+                                contentItem: RowLayout {
+                                    spacing: 12
+                                    Item {
+                                        Layout.preferredWidth: 18; Layout.preferredHeight: 18
+                                        Layout.alignment: Qt.AlignTop; Layout.topMargin: 3
+                                        Icon { anchors.fill: parent; name: "repeat"; size: 18; visible: eventLink.modelData.source === "opencode" && eventLink.modelData.kind === "repeat" }
+                                        Icon { anchors.fill: parent; name: "circle-dot"; size: 18; visible: eventLink.modelData.source === "opencode" && eventLink.modelData.kind !== "repeat" }
+                                        Icon { anchors.fill: parent; name: "calendar"; size: 18; visible: eventLink.modelData.source !== "opencode" }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 5
+                                        Label { visible: !!eventLink.modelData.groupStart; text: eventLink.modelData.groupLabel || eventLink.modelData.dayLabel || ""; font.pixelSize: 11; font.weight: Font.DemiBold; opacity: 0.7 }
+                                        Label { Layout.fillWidth: true; text: eventLink.modelData.title || "Untitled event"; font.weight: Font.Medium; font.pixelSize: 16; wrapMode: Text.Wrap; maximumLineCount: 2; color: eventLink.modelData.outcome === "failed" ? theme.urgent : theme.text }
+                                        Label { Layout.fillWidth: true; text: (eventLink.modelData.all_day ? "All day" : dash.eventClock(eventLink.modelData.start_ms) + " – " + dash.eventClock(eventLink.modelData.end_ms)) + (dash.eventView === "upcoming" ? " · " + (eventLink.modelData.dayLabel || "") : ""); font.pixelSize: 12; opacity: 0.7 }
+                                        RowLayout {
+                                            spacing: 6
+                                            Label { text: eventLink.modelData.source === "opencode"
+                                                ? "OpenCode · " + (eventLink.modelData.kind === "repeat" ? "Repeats" : "One-off") + (eventLink.modelData.status === "active" ? " · Active" : "")
+                                                : (eventLink.modelData.calendar || "Calendar"); font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "pause"; size: 12; visible: !!eventLink.modelData.paused }
+                                            Label { text: "Paused"; visible: !!eventLink.modelData.paused; font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "check"; size: 12; visible: eventLink.modelData.outcome === "fired" }
+                                            Label { text: "Fired"; visible: eventLink.modelData.outcome === "fired"; font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "alert-triangle"; size: 12; tint: theme.urgent; visible: eventLink.modelData.outcome === "failed" }
+                                            Label { text: "Failed"; visible: eventLink.modelData.outcome === "failed"; font.pixelSize: 11; color: theme.urgent }
+                                        }
+                                    }
                                 }
                                 Glyph {
                                     anchors.right: parent.right; anchors.top: parent.top; z: 2
@@ -1787,11 +1856,11 @@ PanelWindow {
                             Column {
                                 anchors.centerIn: parent; width: parent.width; spacing: 12; visible: parent.count === 0
                                 Label { width: parent.width; text: "Nothing scheduled"; font.pixelSize: 21; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter }
-                                Label { width: parent.width; text: dash.store.agendaDays.length ? "Pick another day with the arrows above." : dash.store.calendarSource === "off" ? "Calendar is off. Choose a source in Connections." : dash.store.calendarSource === "google" ? "Connect Google Calendar in Connections to see events here." : dash.store.calendarSource === "caldav" ? "Connect your CalDAV calendar in Connections, or add an event above." : "Connect your calendars in OmaCal to see events here."; font.pixelSize: 14; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; opacity: 0.65 }
+                                Label { width: parent.width; text: dash.eventSourceFilter !== "all" ? "No events from this source. Pick All to clear the filter." : dash.store.agendaDays.length ? "Try another day or source filter." : dash.store.calendarSource === "off" ? "Calendar is off. Choose a source in Connections." : "Connect a calendar in Connections to see events here."; font.pixelSize: 14; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; opacity: 0.65 }
                             }
                         }
                         Label { visible: dash.store.calendarSource === "google" && !!dash.store.googleCalendar.lastError; text: dash.store.googleCalendar.lastError; Layout.fillWidth: true; wrapMode: Text.Wrap; color: theme.urgent; font.pixelSize: 12 }
-                        Label { Layout.fillWidth: true; text: dash.store.calendarName + " · " + dash.store.agendaDays.length + " days available"; font.pixelSize: 12; opacity: 0.65 }
+                        Label { Layout.fillWidth: true; text: dash.store.calendarName + " · " + dash.store.agendaDays.length + " days · " + dash.visibleEvents.length + " shown"; font.pixelSize: 12; opacity: 0.65 }
                     }
                 }
                 Card {

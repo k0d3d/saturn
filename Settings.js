@@ -3,7 +3,8 @@
 // values. Unknown keys are dropped on write; defaults fill anything missing.
 function freshSettings() {
     return {llm: {enabled: true, model: "opencode/deepseek-v4.1-flash-free",
-                  hours: [9, 18], batch: 20, timeout: 120, prompt: ""}};
+                  hours: [9, 18], batch: 20, timeout: 120, prompt: ""},
+            automations: {enabled: true}};
 }
 function normaliseSettings(raw) {
     var base = freshSettings();
@@ -15,6 +16,8 @@ function normaliseSettings(raw) {
         })) {
         hours = value.hours.filter(function(h, i) { return value.hours.indexOf(h) === i; });
     }
+    var auto = raw.automations && typeof raw.automations === "object" && !Array.isArray(raw.automations)
+               ? raw.automations : {};
     return {llm: {
         enabled: typeof value.enabled === "boolean" ? value.enabled : base.llm.enabled,
         model: typeof value.model === "string" && value.model.trim().length > 0 && value.model.length <= 120
@@ -25,6 +28,8 @@ function normaliseSettings(raw) {
         timeout: typeof value.timeout === "number" && isFinite(value.timeout) && value.timeout >= 10 && value.timeout <= 600
                  ? Math.floor(value.timeout) : base.llm.timeout,
         prompt: typeof value.prompt === "string" ? value.prompt.slice(0, 2000) : base.llm.prompt,
+    }, automations: {
+        enabled: typeof auto.enabled === "boolean" ? auto.enabled : base.automations.enabled,
     }};
 }
 var fresh = freshSettings;

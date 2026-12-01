@@ -50,6 +50,7 @@ Item {
     property string noteDay: today
     property var agenda: []
     property var agendaDays: []
+    property var automationRows: ([])
     property string calendarToday: today
     property var calendarClocks: ({})
     property string calendarTimezone: ""
@@ -103,7 +104,7 @@ Item {
         revision;
         agenda = agenda.filter(e => !e.localId);
         var rows = Logic.calendarOverlay(workspace.events, googleController.events, calendarSource);
-        var days = agendaDays.map(d => Object.assign({}, d, {events: d.events.filter(e => !e.localId)}));
+        var days = agendaDays.map(d => Object.assign({}, d, {events: d.events.filter(e => !e.localId && e.source !== "opencode")}));
         rows.forEach(function(event) {
             var start = new Date(typeof event.start === "number" ? event.start : Date.parse(event.start));
             var end = new Date(typeof event.end === "number" ? event.end : (start.getTime() + 3600000));
@@ -117,9 +118,10 @@ Item {
             if (!day) { day = {date: key, label: Qt.formatDate(start, "ddd d MMM"), events: []}; days.push(day); }
             day.events.push(row);
         });
+        days = days.map(d => Object.assign({}, d, {events: Logic.withSource(d.events, calendarSource)}));
         days.sort((a,b) => a.date.localeCompare(b.date));
         days.forEach(d => d.events.sort((a,b) => a.start_ms - b.start_ms));
-        agendaDays = days;
+        agendaDays = Logic.mergeAutomationDays(days, root.automationRows);
         agendaUpdated = Date.now();
     }
     function addEvent(title, start, end) {
@@ -434,6 +436,7 @@ Item {
                 root.ready = true;
                 root.changed(false, true);
                 root.applyLocalEvents();
+                root.refreshAutomations();
             } catch (e) {
                 root.error = "Could not read saved workspace. Original file preserved.";
                 console.warn("Saturn:", e);
@@ -485,6 +488,29 @@ Item {
         onLoadFailed: { if(root.calendarSource === "omacal") { root.agenda = []; root.agendaDays = []; } }
     }
     Timer { id: saveTimer; interval: 300; onTriggered: root.flush() }
+    // OpenCode automations are derived events: pulled read-only from the local
+    // opencode.db, merged onto the agenda, never written to the workspace.
+    function refreshAutomations() {
+        if (!ready || error || automationsProcess.running) return;
+        var config = (workspace.settings && workspace.settings.automations) || {};
+        if (!config.enabled) {
+            if (root.automationRows.length) { root.automationRows = []; root.applyLocalEvents(); }
+            return;
+        }
+        automationsProcess.running = true;
+    }
+    Process {
+        id: automationsProcess
+        command: ["python3", Qt.resolvedUrl("scripts/automations_feed.py").toString().replace("file://", ""), "feed", "7", "7"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.automationRows = JSON.parse(text).rows || []; }
+                catch (e) { root.automationRows = []; }
+                root.applyLocalEvents();
+            }
+        }
+    }
+    Timer { interval: 300000; repeat: true; running: root.ready; onTriggered: root.refreshAutomations() }
     property int vaultRevision: -1
     property string vaultMode: "sync"
     function vaultSync(mode) {

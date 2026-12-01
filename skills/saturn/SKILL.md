@@ -40,6 +40,8 @@ saturn data notes list           # library note objects
 saturn data search "query" [limit]
 saturn data settings             # LLM tag-pass config in workspace.settings.llm
 saturn tags status               # schedule, model and pending task count
+saturn automations list          # OpenCode automations with kind and outcome
+saturn automations feed [days]   # derived event rows for the Events card
 saturn tasks list                # short alias
 saturn notes list                # short alias
 ```

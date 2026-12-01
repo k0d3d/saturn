@@ -17,8 +17,13 @@ colorization, so the same asset follows the active Omarchy theme.
 | `check.svg` | completed task check |
 | `list-todo.svg` | Tasks switch tile |
 | `notebook-pen.svg` | Notepad switch tile |
-| `calendar.svg` | Events switch tile |
+| `calendar.svg` | Events switch tile / calendar event rows |
 | `mail.svg` | Mail switch tile |
+| `repeat.svg` | recurring OpenCode automation |
+| `circle-dot.svg` | one-shot OpenCode automation |
+| `pause.svg` | paused automation |
+| `alert-triangle.svg` | failed automation |
+| `check.svg` | fired automation (also completed task check) |
 
 `assets/saturn.svg` is the brand mark generated with Recraft V3 SVG on Replicate,
 with the generated full-canvas backdrop removed so it blends into any surface.

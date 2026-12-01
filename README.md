@@ -93,8 +93,7 @@ Tasks are local to this computer. No account is needed and nothing is uploaded.
 - **Archive** hides a task from every active list. Use ↩ to restore it.
 - The add field understands `tomorrow`, `today`, `next Mon` and `YYYY-MM-DD`;
   the **Today** / **Tomorrow** chips and the due field set an explicit date.
-- ▶ selects a task for the focus timer. Long titles wrap in full.
-- Titles are tagged instantly from their meaningful words (`Buy milk tomorrow`
+- ▶ selects a task for the focus timer. Long titles wrap in full.- Titles are tagged instantly from their meaningful words (`Buy milk tomorrow`
   becomes tag `milk`). Renaming adds new words without dropping curated tags.
   A scheduled pass refines those tags with OpenCode's local DeepSeek model;
   `saturn tags status` shows the schedule and `saturn tags run` forces a pass.
@@ -131,6 +130,18 @@ and are listed under `workspace.sync.conflicts`; no remote edit is sent for a
 conflicted event. Archiving hides an event locally but does **not** delete it
 from the remote calendar. Remote deletions are not propagated to the workspace.
 Google Calendar events open in the browser; CalDAV events stay in the workspace.
+
+Scheduled **OpenCode automations** appear in the Events card as derived,
+read-only entries. Lucide stroke icons mark schedule type (recurring vs
+one-shot), paused state, and outcome (`Fired`, `Failed`); fired runs dim and
+failures tint urgent. The card opens on an **Upcoming** view that groups events
+across all merged days, with a **Day** view and **Today** shortcut still there.
+Source tabs (`All`, `OpenCode`, `Google`, `Local`, …) show live counts and
+filter the list. A failure in the last day raises the card's attention dot.
+They are pulled from OpenCode's local database every few minutes and are never
+written to `workspace.json` or synced to a remote calendar. Switch them off with
+`saturn data settings-set '{"automations":{"enabled":false}}'`, and inspect
+them with `saturn automations list` or `saturn automations feed [days] [back]`.
 
 ## Focus and notes
 
