@@ -138,11 +138,15 @@ browsing Tags the detail pane explains the mode instead of showing a stale task.
 Minimal hairline borders (10% text alpha, accent at 50% for selection) give the
 rows and the pane edges without heavier card chrome.
 
-Hovering a row in the grid view reveals a preview after 280ms: the full title,
-body and due date on a raised surface beside the row, clamped inside the card
-and lifted above its neighbours. It is a Saturn surface, not the system
-tooltip, and it never appears in the expanded card — the detail pane already
-shows the same content there.
+Clicking a row in the grid view expands it in place, and clicking again
+collapses it. A chevron before the focus action makes the affordance explicit
+and stays visible while the row is open. Every task expands: rows with notes
+show the body, while rows without notes show when the task was added and its
+tags, so nothing ever expands into an empty placeholder. The title wraps in
+full, the row gets extra top padding, and the check, due date and actions ride
+the title's first line instead of drifting to the middle of the block. In the
+expanded card, clicking still selects the task; the detail pane already owns
+the body there.
 
 Actions use Lucide stroke icons tinted to the theme: play for focus, pencil for
 edit, archive/undo for the task. Tags are interactive — clicking one filters the

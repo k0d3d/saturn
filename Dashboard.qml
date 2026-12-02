@@ -132,33 +132,13 @@ PanelWindow {
     readonly property var tagCloud: Logic.tagCloud(dash.store.tasks)
     readonly property var taskRows: Logic.withTag(dash.baseRows, dash.taskTag)
     readonly property var taskGroups: Logic.taskGroups(dash.taskRows, dash.store.today)
-    // Hover preview: a styled surface, not a ToolTip. The delay avoids a
-    // flash when the pointer only crosses a row on its way somewhere else.
-    property var previewTask: (null)
-    property var previewPos: ({x: 0, y: 0})
-    property var pendingPreview: (null)
-    function queueTaskPreview(task, source) {
-        // The expanded card already shows the full body in its detail pane.
-        if (dash.focusedCard === "tasks") return;
-        if (!task || !task.id || dash.editingTaskId === task.id) return;
-        var point = source.mapToItem(tasksBody, source.width + 12, source.height / 2);
-        dash.pendingPreview = {task: task, point: point};
-        previewTimer.restart();
-    }
-    function clearTaskPreview() {
-        previewTimer.stop();
-        dash.pendingPreview = null;
-        dash.previewTask = null;
-    }
-    Timer {
-        id: previewTimer; interval: 280
-        onTriggered: {
-            var pending = dash.pendingPreview;
-            if (!pending) return;
-            dash.previewPos = Logic.previewPosition(pending.point.x, pending.point.y,
-                                                    380, 190, tasksBody.width, tasksBody.height);
-            dash.previewTask = pending.task;
-        }
+    // Inline expansion: a click reveals the task body inside the row. Only in
+    // the grid view; the expanded card's detail pane already shows the body.
+    property string expandedTaskId: ""
+    function toggleTaskExpand(id) {
+        var key = String(id || "");
+        if (!key) return;
+        dash.expandedTaskId = dash.expandedTaskId === key ? "" : key;
     }
     // One flat model: a date header, then the tasks created that day. Keeping
     // headers in the model avoids ListView section quirks with this delegate.
@@ -376,7 +356,6 @@ PanelWindow {
     onSelectedTaskIdChanged: dash.refreshGraph()
     onFocusedCardChanged: {
         if (focusedCard === "mail") mailLoaded = true;
-        if (focusedCard === "tasks") dash.clearTaskPreview();
         if (dash.restoringState) return;
         if (focusedCard === "notes") notesView = "board";
         if (focusedCard !== "notes") { notesView = "write"; openNoteId = ""; }
@@ -952,7 +931,7 @@ PanelWindow {
                     color: theme.tasks
                     x: workspaceGrid.sx("tasks"); y: workspaceGrid.sy("tasks")
                     width: workspaceGrid.sw("tasks"); height: workspaceGrid.sh("tasks")
-                    z: dash.focusedCard === "tasks" ? 10 : (dash.previewTask ? 5 : 0)
+                    z: dash.focusedCard === "tasks" ? 10 : 0
                     enabled: !dash.focusedCard || dash.focusedCard === "tasks"
                     Item {
                         id: tasksBody
@@ -1038,15 +1017,10 @@ PanelWindow {
                                     property var task: modelData.task || ({})
                                     property bool hovered: !isHeader && taskHover.hovered
                                     property bool selected: !!task.id && dash.selectedTaskId === task.id
+                                    property bool expanded: !!task.id && dash.expandedTaskId === task.id
                                     width: ListView.view.width
-                                    height: isHeader ? 36 : 46
-                                    HoverHandler {
-                                        id: taskHover; enabled: !taskRow.isHeader
-                                        onHoveredChanged: {
-                                            if (taskRow.isHeader || !hovered || dash.editingTaskId) dash.clearTaskPreview();
-                                            else dash.queueTaskPreview(taskRow.task, taskRow);
-                                        }
-                                    }
+                                    height: isHeader ? 36 : (expanded ? taskColumn.implicitHeight + 12 : 46)
+                                    HoverHandler { id: taskHover; enabled: !taskRow.isHeader }
                                     Item {
                                         visible: taskRow.isHeader
                                         anchors.fill: parent
@@ -1079,16 +1053,25 @@ PanelWindow {
                                     MouseArea {
                                         anchors.fill: parent; acceptedButtons: Qt.LeftButton
                                         enabled: !taskRow.isHeader
-                                        onClicked: dash.selectedTaskId = taskRow.task.id
+                                        onClicked: {
+                                            dash.selectedTaskId = taskRow.task.id;
+                                            if (dash.focusedCard !== "tasks") dash.toggleTaskExpand(taskRow.task.id);
+                                        }
                                     }
-                                    RowLayout {
+                                    ColumnLayout {
+                                        id: taskColumn
                                         visible: !taskRow.isHeader
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 12; anchors.rightMargin: 6
-                                        spacing: 10
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        spacing: 0
+                                        RowLayout {
+                                            Layout.fillWidth: true; Layout.preferredHeight: taskRow.expanded ? -1 : 46
+                                            Layout.leftMargin: 12; Layout.rightMargin: 6
+                                            Layout.topMargin: taskRow.expanded ? 8 : 0
+                                            spacing: 10
                                         Item {
                                             id: taskCheck
                                             Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
                                             Rectangle {
                                                 anchors.centerIn: parent; width: 17; height: 17; radius: 9
                                                 color: taskRow.task.done ? theme.accent : "transparent"
@@ -1126,13 +1109,18 @@ PanelWindow {
                                         Label {
                                             visible: dash.editingTaskId !== taskRow.task.id
                                             Layout.fillWidth: true; text: taskRow.task.title || ""
-                                            maximumLineCount: 1; elide: Text.ElideRight
+                                            maximumLineCount: taskRow.expanded ? 0 : 1
+                                            elide: taskRow.expanded ? Text.ElideNone : Text.ElideRight
+                                            wrapMode: taskRow.expanded ? Text.Wrap : Text.NoWrap
                                             font.pixelSize: 14
                                             color: taskRow.task.done ? theme.muted : theme.text
                                             font.strikeout: !!taskRow.task.done
                                             MouseArea {
                                                 anchors.fill: parent; hoverEnabled: true
-                                                onClicked: dash.selectedTaskId = taskRow.task.id
+                                                onClicked: {
+                                                    dash.selectedTaskId = taskRow.task.id;
+                                                    if (dash.focusedCard !== "tasks") dash.toggleTaskExpand(taskRow.task.id);
+                                                }
                                                 onDoubleClicked: {
                                                     dash.editTask(taskRow.task);
                                                     Qt.callLater(function() { taskTitleField.forceActiveFocus(); taskTitleField.selectAll(); });
@@ -1158,6 +1146,8 @@ PanelWindow {
                                         }
                                         Label {
                                             Layout.preferredWidth: 76
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
+                                            Layout.topMargin: taskRow.expanded ? 3 : 0
                                             horizontalAlignment: Text.AlignRight
                                             visible: dash.dueTaskId !== taskRow.task.id
                                             text: Dates.dueLabel(taskRow.task.due, dash.store.today)
@@ -1174,9 +1164,18 @@ PanelWindow {
                                             }
                                         }
                                         RowLayout {
-                                            Layout.preferredWidth: 56; Layout.alignment: Qt.AlignVCenter
-                                            spacing: 0; opacity: taskRow.hovered ? 1 : 0
+                                            Layout.preferredWidth: 84
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
+                                            spacing: 0; opacity: taskRow.hovered || taskRow.expanded ? 1 : 0
                                             Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+                                            IconButton {
+                                                objectName: "task-expand"
+                                                iconName: taskRow.expanded ? "chevron-down" : "chevron-right"
+                                                iconSize: 14
+                                                label: taskRow.expanded ? "Collapse task" : "Expand task"
+                                                onClicked: dash.toggleTaskExpand(taskRow.task.id)
+                                                ToolTip.visible: hovered; ToolTip.text: taskRow.expanded ? "Collapse" : "Expand"
+                                            }
                                             IconButton {
                                                 iconName: "play"; iconSize: 14
                                                 label: "Focus on task"
@@ -1193,6 +1192,26 @@ PanelWindow {
                                                 }
                                                 ToolTip.visible: hovered; ToolTip.text: dash.taskView === "Archive" ? "Restore" : "Archive"
                                             }
+                                        }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 48; Layout.rightMargin: 16
+                                            Layout.topMargin: 6; Layout.bottomMargin: 14
+                                            visible: taskRow.expanded && !!taskRow.task.body
+                                            text: taskRow.task.body || ""
+                                            color: theme.alpha(theme.text, 0.72)
+                                            font.pixelSize: 13; lineHeight: 1.5; wrapMode: Text.Wrap
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 48; Layout.rightMargin: 16
+                                            Layout.topMargin: 6; Layout.bottomMargin: 14
+                                            visible: taskRow.expanded && !taskRow.task.body
+                                            text: "Added " + (taskRow.task.createdAt ? Qt.formatDate(new Date(taskRow.task.createdAt), "d MMM") : "")
+                                                  + (taskRow.task.tags && taskRow.task.tags.length ? " · " + taskRow.task.tags.slice(0, 4).map(function(t) { return "#" + t; }).join("  ") : "")
+                                            color: theme.alpha(theme.text, 0.5)
+                                            font.pixelSize: 12; elide: Text.ElideRight
                                         }
                                     }
                                 }
@@ -1441,40 +1460,6 @@ PanelWindow {
                                     }
                                     ToolTip.visible: hovered; ToolTip.text: dash.selectedTask && dash.selectedTask.archived ? "Restore" : "Archive"
                                 }
-                            }
-                        }
-                    }
-                    Rectangle {
-                        id: taskPreview
-                        x: dash.previewPos.x; y: dash.previewPos.y; z: 20
-                        width: 380; height: 190; radius: 8; clip: true
-                        color: theme.raised
-                        border.width: 1; border.color: theme.alpha(theme.text, 0.14)
-                        visible: !!dash.previewTask
-                        opacity: 1
-                        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-                        MouseArea { anchors.fill: parent; hoverEnabled: true }
-                        ColumnLayout {
-                            anchors.fill: parent; anchors.margins: 14; spacing: 8
-                            Label {
-                                Layout.fillWidth: true
-                                text: dash.previewTask ? (dash.previewTask.title || "Untitled task") : ""
-                                font.pixelSize: 15; font.weight: Font.DemiBold
-                                wrapMode: Text.Wrap; maximumLineCount: 3; color: theme.text
-                            }
-                            Label {
-                                Layout.fillWidth: true; Layout.fillHeight: true
-                                text: dash.previewTask ? (dash.previewTask.body || "No notes on this task.") : ""
-                                font.pixelSize: 13; lineHeight: 1.5; wrapMode: Text.Wrap
-                                maximumLineCount: 5; elide: Text.ElideRight
-                                color: dash.previewTask && dash.previewTask.body
-                                      ? theme.alpha(theme.text, 0.78) : theme.alpha(theme.text, 0.38)
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                visible: !!dash.previewTask && !!dash.previewTask.due
-                                text: dash.previewTask ? Dates.dueLabel(dash.previewTask.due, dash.store.today) : ""
-                                font.pixelSize: 11; color: theme.muted
                             }
                         }
                     }
