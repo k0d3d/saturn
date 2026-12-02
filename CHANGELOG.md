@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Hovering a task in the grid now shows a custom preview with its full title, body and due date — a styled surface after a short delay, clamped inside the card, not the system tooltip. It stays hidden while the Tasks card is expanded, where the detail pane already shows the same content.
 - Fixed Events ordering: Upcoming groups by day (all-day first, then timed) so date headers never jump back and forth, and the whole list is now newest-first — future days run from the latest back to today, then the Earlier section continues backwards — so scrolling down always reveals earlier events.
 - Reworked the Events card: Lucide icons now mark one-shot vs recurring automations, paused jobs and fired/failed outcomes with text labels; source tabs (`All`, `OpenCode`, `Google`, `Local`) carry live counts and filter the list; a new Upcoming view groups events across all merged days so tomorrow's automation is visible without paging. Day view and Today shortcut remain, and both view and filter persist in ui-state.
 - OpenCode automations now appear in the Events card as derived, read-only events: `◦` marks one-shot runs, `∞` recurring ones, fired runs dim with their outcome, and a failure in the last day raises the card's attention dot. The feed is pulled from OpenCode's local database and merged onto the agenda without ever being persisted or synced; `saturn automations list|feed` exposes it from the shell and `settings.automations.enabled` turns it off.

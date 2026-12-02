@@ -138,6 +138,12 @@ browsing Tags the detail pane explains the mode instead of showing a stale task.
 Minimal hairline borders (10% text alpha, accent at 50% for selection) give the
 rows and the pane edges without heavier card chrome.
 
+Hovering a row in the grid view reveals a preview after 280ms: the full title,
+body and due date on a raised surface beside the row, clamped inside the card
+and lifted above its neighbours. It is a Saturn surface, not the system
+tooltip, and it never appears in the expanded card — the detail pane already
+shows the same content there.
+
 Actions use Lucide stroke icons tinted to the theme: play for focus, pencil for
 edit, archive/undo for the task. Tags are interactive — clicking one filters the
 list to that tag, shows a clear control, and updates the tab counts; clicking it

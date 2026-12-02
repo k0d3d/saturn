@@ -132,6 +132,34 @@ PanelWindow {
     readonly property var tagCloud: Logic.tagCloud(dash.store.tasks)
     readonly property var taskRows: Logic.withTag(dash.baseRows, dash.taskTag)
     readonly property var taskGroups: Logic.taskGroups(dash.taskRows, dash.store.today)
+    // Hover preview: a styled surface, not a ToolTip. The delay avoids a
+    // flash when the pointer only crosses a row on its way somewhere else.
+    property var previewTask: (null)
+    property var previewPos: ({x: 0, y: 0})
+    property var pendingPreview: (null)
+    function queueTaskPreview(task, source) {
+        // The expanded card already shows the full body in its detail pane.
+        if (dash.focusedCard === "tasks") return;
+        if (!task || !task.id || dash.editingTaskId === task.id) return;
+        var point = source.mapToItem(tasksBody, source.width + 12, source.height / 2);
+        dash.pendingPreview = {task: task, point: point};
+        previewTimer.restart();
+    }
+    function clearTaskPreview() {
+        previewTimer.stop();
+        dash.pendingPreview = null;
+        dash.previewTask = null;
+    }
+    Timer {
+        id: previewTimer; interval: 280
+        onTriggered: {
+            var pending = dash.pendingPreview;
+            if (!pending) return;
+            dash.previewPos = Logic.previewPosition(pending.point.x, pending.point.y,
+                                                    380, 190, tasksBody.width, tasksBody.height);
+            dash.previewTask = pending.task;
+        }
+    }
     // One flat model: a date header, then the tasks created that day. Keeping
     // headers in the model avoids ListView section quirks with this delegate.
     readonly property var taskItems: {
@@ -348,6 +376,7 @@ PanelWindow {
     onSelectedTaskIdChanged: dash.refreshGraph()
     onFocusedCardChanged: {
         if (focusedCard === "mail") mailLoaded = true;
+        if (focusedCard === "tasks") dash.clearTaskPreview();
         if (dash.restoringState) return;
         if (focusedCard === "notes") notesView = "board";
         if (focusedCard !== "notes") { notesView = "write"; openNoteId = ""; }
@@ -923,7 +952,7 @@ PanelWindow {
                     color: theme.tasks
                     x: workspaceGrid.sx("tasks"); y: workspaceGrid.sy("tasks")
                     width: workspaceGrid.sw("tasks"); height: workspaceGrid.sh("tasks")
-                    z: dash.focusedCard === "tasks" ? 10 : 0
+                    z: dash.focusedCard === "tasks" ? 10 : (dash.previewTask ? 5 : 0)
                     enabled: !dash.focusedCard || dash.focusedCard === "tasks"
                     Item {
                         id: tasksBody
@@ -1011,7 +1040,13 @@ PanelWindow {
                                     property bool selected: !!task.id && dash.selectedTaskId === task.id
                                     width: ListView.view.width
                                     height: isHeader ? 36 : 46
-                                    HoverHandler { id: taskHover; enabled: !taskRow.isHeader }
+                                    HoverHandler {
+                                        id: taskHover; enabled: !taskRow.isHeader
+                                        onHoveredChanged: {
+                                            if (taskRow.isHeader || !hovered || dash.editingTaskId) dash.clearTaskPreview();
+                                            else dash.queueTaskPreview(taskRow.task, taskRow);
+                                        }
+                                    }
                                     Item {
                                         visible: taskRow.isHeader
                                         anchors.fill: parent
@@ -1406,6 +1441,40 @@ PanelWindow {
                                     }
                                     ToolTip.visible: hovered; ToolTip.text: dash.selectedTask && dash.selectedTask.archived ? "Restore" : "Archive"
                                 }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        id: taskPreview
+                        x: dash.previewPos.x; y: dash.previewPos.y; z: 20
+                        width: 380; height: 190; radius: 8; clip: true
+                        color: theme.raised
+                        border.width: 1; border.color: theme.alpha(theme.text, 0.14)
+                        visible: !!dash.previewTask
+                        opacity: 1
+                        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+                        MouseArea { anchors.fill: parent; hoverEnabled: true }
+                        ColumnLayout {
+                            anchors.fill: parent; anchors.margins: 14; spacing: 8
+                            Label {
+                                Layout.fillWidth: true
+                                text: dash.previewTask ? (dash.previewTask.title || "Untitled task") : ""
+                                font.pixelSize: 15; font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap; maximumLineCount: 3; color: theme.text
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.fillHeight: true
+                                text: dash.previewTask ? (dash.previewTask.body || "No notes on this task.") : ""
+                                font.pixelSize: 13; lineHeight: 1.5; wrapMode: Text.Wrap
+                                maximumLineCount: 5; elide: Text.ElideRight
+                                color: dash.previewTask && dash.previewTask.body
+                                      ? theme.alpha(theme.text, 0.78) : theme.alpha(theme.text, 0.38)
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: !!dash.previewTask && !!dash.previewTask.due
+                                text: dash.previewTask ? Dates.dueLabel(dash.previewTask.due, dash.store.today) : ""
+                                font.pixelSize: 11; color: theme.muted
                             }
                         }
                     }

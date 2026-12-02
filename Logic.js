@@ -2,6 +2,12 @@ function dayKey(ms) {
     var d = new Date(ms);
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
+// Keep a hover preview inside its card, with a quiet margin all round.
+function previewPosition(x, y, width, height, areaWidth, areaHeight, margin) {
+    var m = margin === undefined ? 12 : margin;
+    return {x: Math.max(m, Math.min(x, areaWidth - width - m)),
+            y: Math.max(m, Math.min(y, areaHeight - height - m))};
+}
 function calendarOverlay(events, feed, source) {
     var remoteIds = {};
     (feed || []).forEach(function(event) { if (event.id) remoteIds[event.id] = true; });
