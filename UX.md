@@ -154,13 +154,15 @@ list to that tag, shows a clear control, and updates the tab counts; clicking it
 again clears the filter. Below the body, `CONNECTED` lists the selected task's
 graph neighbours (tasks and notes), each clickable.
 
-Tags arrive in two passes. Adding or renaming a task derives them instantly from
-the title's meaningful words — no syntax to learn, and the words stay in the
-title. An hourly timer asks OpenCode's DeepSeek model at configured hours to
-refine them against the existing tag vocabulary; curated tags are preserved.
-Those tags are the graph nodes, so refining them also redraws `CONNECTED`. The
-schedule and model live in `workspace.settings.llm` until a settings screen
-exists.
+Tags come from the model, not from splitting the title. Adding or renaming a
+task queues a quick OpenCode/DeepSeek pass, so the tags land within seconds, and
+a 15-minute sweep catches anything missed. The model is told to prefer
+established tags, which keeps the cloud consolidating instead of coining a new
+word for every task, and it drops verbs like add, write or use. Tags you set by
+hand are handed back as the current tags and survive when they fit. `saturn tags
+retag` clears a cloud built by the old word-split pass and rebuilds it from the
+titles. Those tags are the graph nodes, so retagging also redraws `CONNECTED`.
+Model settings live in `workspace.settings.llm` until a settings screen exists.
 
 ## Events card
 

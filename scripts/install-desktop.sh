@@ -44,8 +44,8 @@ Exec="{exe}" command
 ''')
 PY
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$data_dir/applications"; fi
-# Hourly timer for the LLM tag pass. settings.llm.hours decides which of those
-# hours actually do work, and settings.llm.enabled can switch it off entirely.
+# Frequent timer for the LLM tag pass, a safety net behind the shell's own
+# on-add pass. settings.llm.enabled can switch both of them off.
 if command -v systemctl >/dev/null; then
   units="$HOME/.config/systemd/user"
   mkdir -p "$units"
@@ -59,10 +59,10 @@ ExecStart=%h/.local/bin/saturn tags run
 UNIT
   cat > "$units/saturn-llm-tags.timer" <<'UNIT'
 [Unit]
-Description=Run Saturn LLM tag refinement hourly
+Description=Run Saturn LLM tag refinement every 15 minutes
 
 [Timer]
-OnCalendar=hourly
+OnCalendar=*:0/15
 Persistent=true
 
 [Install]

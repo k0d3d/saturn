@@ -5,7 +5,6 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import "Logic.js" as Logic
 import "Dates.js" as Dates
-import "Tags.js" as Tags
 import "Settings.js" as Settings
 import "Notes.js" as Notes
 import "Visual.js" as Visual
@@ -217,11 +216,13 @@ Item {
             archived: false,
             archivedAt: 0,
             body: "",
-            tags: Tags.fromTitle(parsed.title),
+            // Tags belong to the model pass; a new title is queued for it.
+            tags: [],
             source: "local",
             externalId: null
         });
         changed(true, true);
+        requestTagRefinement();
         taskAdded(parsed.title);
     }
     function findTask(id) { return workspace.tasks.find(t => t.id === id); }
@@ -237,9 +238,9 @@ Item {
         var text = String(title || "").trim().slice(0, 500);
         if (!t || !ready || error || !text || text === t.title) return false;
         t.title = text;
-        t.tags = Tags.mergeTags(t.tags, text);
         t.updatedAt = Date.now();
         changed(true, true);
+        requestTagRefinement();
         return true;
     }
     // Tags are lowercased and de-duplicated so the graph gets one node per theme
@@ -511,6 +512,33 @@ Item {
         }
     }
     Timer { interval: 300000; repeat: true; running: root.ready; onTriggered: root.refreshAutomations() }
+    // Task tags come from the model. Adding or renaming a task asks for a quick
+    // pass; the timer is the safety net for anything the fast path missed.
+    function requestTagRefinement() {
+        if (!ready || error) return;
+        var config = (workspace.settings && workspace.settings.llm) || {};
+        if (config.enabled === false) return;
+        tagDebounce.restart();
+    }
+    Timer { id: tagDebounce; interval: 2500; repeat: false; onTriggered: root.refineTags() }
+    function refineTags() {
+        if (!ready || error || tagProcess.running) return;
+        tagProcess.running = true;
+    }
+    Process {
+        id: tagProcess
+        command: ["python3", Qt.resolvedUrl("scripts/llm_tags.py").toString().replace("file://", ""), "run"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var result = JSON.parse(text);
+                    if (result.status === "error") console.warn("Saturn tags:", result.reason);
+                } catch (e) {}
+            }
+        }
+        onExited: function(code) { if (code === 0) storage.reload(); }
+    }
+    Timer { interval: 900000; repeat: true; running: root.ready; onTriggered: root.refineTags() }
     property int vaultRevision: -1
     property string vaultMode: "sync"
     function vaultSync(mode) {

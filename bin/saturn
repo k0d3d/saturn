@@ -58,7 +58,7 @@ case "$action" in
     echo '       vault [push|pull|sync|status]'
     echo '       calendar [list|add|archive|sync|status]'
     echo '       graph [status|reindex|link|unlink|neighbors|backlinks|path|list|resolve|forget|backup]'
-    echo '       tags [run|status]'
+    echo '       tags [run|retag|status]'
     echo '       automations [list|feed] [days] [back]'
     exit 0 ;;
   *)

@@ -12,7 +12,7 @@ function calendarOverlay(events, feed, source) {
 }
 function defaultSettings() {
     return {llm: {enabled: true, model: "opencode/deepseek-v4.1-flash-free",
-                  hours: [9, 18], batch: 20, timeout: 120, prompt: ""},
+                  batch: 20, timeout: 120, prompt: ""},
             automations: {enabled: true}};
 }
 function fresh() {

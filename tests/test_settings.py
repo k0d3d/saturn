@@ -9,7 +9,6 @@ class SettingsTest(unittest.TestCase):
             'llm': {
                 'enabled': True,
                 'model': 'opencode/deepseek-v4.1-flash-free',
-                'hours': [9, 18],
                 'batch': 20,
                 'timeout': 120,
                 'prompt': '',
@@ -19,18 +18,14 @@ class SettingsTest(unittest.TestCase):
 
     def test_normalise_fills_missing_and_invalid_fields_but_keeps_valid_choices(self):
         value = settings.normalise({
-            'llm': {'model': 'custom/model', 'hours': [7, 99], 'batch': 5, 'nonsense': True}
+            'llm': {'model': 'custom/model', 'batch': 5, 'timeout': 1, 'nonsense': True}
         })
         self.assertTrue(value['llm']['enabled'])
         self.assertEqual(value['llm']['model'], 'custom/model')
-        self.assertEqual(value['llm']['hours'], [9, 18])
         self.assertEqual(value['llm']['batch'], 5)
         self.assertEqual(value['llm']['timeout'], 120)
-        self.assertEqual(settings.normalise(None)['llm']['hours'], [9, 18])
+        self.assertTrue(settings.normalise(None)['llm']['enabled'])
         self.assertTrue(settings.normalise({'llm': None})['llm']['enabled'])
-
-    def test_an_empty_schedule_is_valid(self):
-        self.assertEqual(settings.normalise({'llm': {'hours': []}})['llm']['hours'], [])
 
     def test_automations_can_be_switched_off_through_settings(self):
         self.assertTrue(settings.normalise({})['automations']['enabled'])
@@ -75,12 +70,12 @@ class SettingsTest(unittest.TestCase):
                 self.assertEqual(json.loads(stream.getvalue()), settings.fresh())
                 stream = io.StringIO()
                 with redirect_stdout(stream):
-                    api.main(['settings-set', json.dumps({'llm': {'hours': [7]}})])
+                    api.main(['settings-set', json.dumps({'llm': {'batch': 7}})])
                 self.assertTrue(json.loads(stream.getvalue())['ok'])
                 stream = io.StringIO()
                 with redirect_stdout(stream):
                     api.main(['settings'])
-                self.assertEqual(json.loads(stream.getvalue())['llm']['hours'], [7])
+                self.assertEqual(json.loads(stream.getvalue())['llm']['batch'], 7)
             finally:
                 for item in patches:
                     item.stop()

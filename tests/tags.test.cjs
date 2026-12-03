@@ -1,47 +1,44 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const vm = require("node:vm");
-const context = vm.createContext({});
-vm.runInContext(fs.readFileSync("Tags.js", "utf8"), context);
 
-test("pulls meaningful words from a title into lowercase tags", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Review Q3 Roadmap with Priya"))),
-    ["review", "q3", "roadmap", "priya"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Fix the leaky Faucet in Kitchen"))),
-    ["fix", "leaky", "faucet", "kitchen"]);
+const service = fs.readFileSync("Service.qml", "utf8");
+const api = fs.readFileSync("scripts/workspace_api.py", "utf8");
+
+test("a new task starts with no guessed tags", () => {
+  assert.match(service, /tags: \[\],/);
+  assert.doesNotMatch(service, /Tags\.fromTitle|Tags\.mergeTags/);
+  assert.doesNotMatch(service, /import "Tags\.js"/);
+  assert.match(api, /'tags': \[\],/);
+  assert.doesNotMatch(api, /tags_from_title/);
 });
 
-test("drops function words, date words and numbers", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("a an the and tomorrow"))), []);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Pay 123 rent today"))), ["pay", "rent"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Call dentist next Mon"))), ["call", "dentist"]);
+test("adding or renaming asks the model for tags", () => {
+  const add = service.slice(service.indexOf("function addTask("), service.indexOf("function findTask("));
+  assert.match(add, /requestTagRefinement\(\)/);
+  const rename = service.slice(service.indexOf("function renameTask("), service.indexOf("function setTaskTags("));
+  assert.match(rename, /requestTagRefinement\(\)/);
 });
 
-test("keeps hashtag words and unicode letters", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Ship #launch notes café"))),
-    ["ship", "launch", "notes", "café"]);
+test("a debounced pass runs the model and reloads the workspace", () => {
+  assert.match(service, /function requestTagRefinement\(\)[\s\S]*?tagDebounce\.restart\(\)/);
+  assert.match(service, /id: tagDebounce; interval: 2500/);
+  assert.match(service, /id: tagProcess/);
+  assert.match(service, /scripts\/llm_tags\.py/);
+  assert.match(service, /onExited: function\(code\) \{ if \(code === 0\) storage\.reload\(\); \}/);
 });
 
-test("deduplicates and caps the tag count", () => {
-  const many = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".split(" ").join(" ");
-  const result = context.fromTitle(many);
-  assert.equal(result.length, 8);
-  assert.equal(new Set(result).size, 8);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.fromTitle("Milk milk MILK milk"))), ["milk"]);
+test("the tag pass honours the llm-off switch", () => {
+  const fn = service.slice(service.indexOf("function requestTagRefinement("), service.indexOf("function refineTags("));
+  assert.match(fn, /config\.enabled === false/);
 });
 
-test("merging keeps curated tags and adds new title words", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(context.mergeTags(["curated"], "Review Roadmap with Priya"))),
-    ["curated", "review", "roadmap", "priya"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.mergeTags(["roadmap"], "Review Roadmap"))),
-    ["roadmap", "review"]);
+test("a safety timer sweeps anything the fast path missed", () => {
+  assert.match(service, /Timer \{ interval: 900000; repeat: true; running: root\.ready; onTriggered: root\.refineTags\(\) \}/);
 });
 
-test("both add paths use the deterministic tag extractor", () => {
-  const service = fs.readFileSync("Service.qml", "utf8");
-  assert.match(service, /tags: Tags\.fromTitle\(parsed\.title\)/);
-  assert.match(service, /t\.tags = Tags\.mergeTags\(t\.tags, text\);/);
-  const api = fs.readFileSync("scripts/workspace_api.py", "utf8");
-  assert.match(api, /'tags': tags_from_title\(title\)/);
+test("the tag cloud counts only live tasks", () => {
+  const logic = fs.readFileSync("Logic.js", "utf8");
+  const fn = logic.slice(logic.indexOf("function tagCloud("), logic.indexOf("function dayLabel("));
+  assert.match(fn, /if \(task\.archived\) return;/);
 });

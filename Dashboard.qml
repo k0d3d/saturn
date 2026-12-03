@@ -1985,7 +1985,7 @@ PanelWindow {
                 }
             }
             RowLayout {
-                Label { Layout.fillWidth: true; text: dash.store.notice || "Your day, a little closer."; color: theme.muted; font.pixelSize: 13 }
+                Label { Layout.fillWidth: true; text: dash.store.notice || "Your routines in one place"; color: theme.muted; font.pixelSize: 13 }
                 Label { text: dash.compact ? "Hover to open · Pin to keep open" : "Esc to return to the workspace"; color: theme.muted; font.pixelSize: 13 }
             }
         }

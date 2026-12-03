@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import initialize  # noqa: E402
-from tags import from_title as tags_from_title  # noqa: E402
 from settings import normalise as normalise_settings  # noqa: E402
 
 DATA_HOME = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
@@ -189,7 +188,7 @@ def main(argv):
             stamp = int(__import__('time').time() * 1000)
             task = {'id': __import__('uuid').uuid4().hex[:14], 'title': title, 'done': False,
                     'completedAt': 0, 'due': due, 'createdAt': stamp, 'updatedAt': stamp,
-                    'archived': False, 'archivedAt': 0, 'body': '', 'tags': tags_from_title(title),
+                    'archived': False, 'archivedAt': 0, 'body': '', 'tags': [],
                     'source': 'local', 'externalId': None}
             state.setdefault('tasks', []).insert(0, task)
             write_state(state, command)

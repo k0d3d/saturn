@@ -5,13 +5,12 @@ const vm = require("node:vm");
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync("Settings.js", "utf8"), context);
 
-test("fresh settings enable a lean DeepSeek schedule", () => {
+test("fresh settings enable a lean DeepSeek tagger", () => {
   const value = JSON.parse(JSON.stringify(context.fresh()));
   assert.deepEqual(value, {
     llm: {
       enabled: true,
       model: "opencode/deepseek-v4.1-flash-free",
-      hours: [9, 18],
       batch: 20,
       timeout: 120,
       prompt: "",
@@ -22,14 +21,13 @@ test("fresh settings enable a lean DeepSeek schedule", () => {
 
 test("normalise fills missing and invalid fields but keeps valid choices", () => {
   const value = JSON.parse(JSON.stringify(context.normalise({
-    llm: {model: "custom/model", hours: [7, 99], batch: 5, nonsense: true},
+    llm: {model: "custom/model", batch: 5, timeout: 1, nonsense: true},
   })));
   assert.equal(value.llm.enabled, true);
   assert.equal(value.llm.model, "custom/model");
-  assert.deepEqual(value.llm.hours, [9, 18]);
   assert.equal(value.llm.batch, 5);
   assert.equal(value.llm.timeout, 120);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.normalise(null))).llm.hours, [9, 18]);
+  assert.equal(JSON.parse(JSON.stringify(context.normalise(null))).llm.enabled, true);
   assert.equal(context.normalise({llm: null}).llm.enabled, true);
 });
 
@@ -42,8 +40,9 @@ test("automations can be switched off through settings", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(logic.fresh().settings)).automations, {enabled: true});
 });
 
-test("an empty schedule is a valid way to disable the pass", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(context.normalise({llm: {hours: []}}))).llm.hours, []);
+test("a custom instruction is kept but capped", () => {
+  assert.equal(context.normalise({llm: {prompt: "Prefer project tags"}}).llm.prompt, "Prefer project tags");
+  assert.equal(context.normalise({llm: {prompt: "x".repeat(4000)}}).llm.prompt.length, 2000);
 });
 
 test("fresh and migrated workspaces both carry settings", () => {

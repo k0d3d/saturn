@@ -4,43 +4,64 @@ from scripts import tags
 
 
 class TagsTest(unittest.TestCase):
-    def test_pulls_meaningful_words_into_lowercase_tags(self):
-        self.assertEqual(
-            tags.from_title("Review Q3 Roadmap with Priya"),
-            ["review", "q3", "roadmap", "priya"],
-        )
-        self.assertEqual(
-            tags.from_title("Fix the leaky Faucet in Kitchen"),
-            ["fix", "leaky", "faucet", "kitchen"],
-        )
-
-    def test_drops_function_words_date_words_and_numbers(self):
-        self.assertEqual(tags.from_title("a an the and tomorrow"), [])
-        self.assertEqual(tags.from_title("Pay 123 rent today"), ["pay", "rent"])
-        self.assertEqual(tags.from_title("Call dentist next Mon"), ["call", "dentist"])
-
-    def test_keeps_hashtag_words_and_unicode_letters(self):
-        self.assertEqual(tags.from_title("Ship #launch notes café"), ["ship", "launch", "notes", "café"])
-
-    def test_deduplicates_and_caps_the_tag_count(self):
-        many = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"
-        result = tags.from_title(many)
-        self.assertEqual(len(result), 8)
-        self.assertEqual(len(set(result)), 8)
-        self.assertEqual(tags.from_title("Milk milk MILK milk"), ["milk"])
-
     def test_clean_normalises_model_produced_tags(self):
         self.assertEqual(
             tags.clean(['Milk', '#Errands', 'the', 'milk', 42, '', 'x' * 50]),
             ['milk', 'errands', 'x' * 32],
         )
 
-    def test_merging_keeps_curated_tags_and_adds_new_title_words(self):
+    def test_clean_drops_action_and_filler_words(self):
         self.assertEqual(
-            tags.merge_tags(["curated"], "Review Roadmap with Priya"),
-            ["curated", "review", "roadmap", "priya"],
+            tags.clean(['add', 'write', 'set', 'use', 'need', 'save', 'open',
+                        'else', 'including', 'repeated', 'working', 'update']),
+            [],
         )
-        self.assertEqual(tags.merge_tags(["roadmap"], "Review Roadmap"), ["roadmap", "review"])
+
+    def test_clean_keeps_subject_words(self):
+        self.assertEqual(
+            tags.clean(['Saturn', 'video', 'opencode']),
+            ['saturn', 'video', 'opencode'],
+        )
+
+    def test_clean_caps_at_three_tags(self):
+        self.assertEqual(tags.clean(['alpha', 'beta', 'gamma', 'delta', 'epsilon']),
+                         ['alpha', 'beta', 'gamma'])
+
+    def test_explicit_reads_only_hashtagged_words(self):
+        self.assertEqual(tags.explicit('Ship #launch notes #café'), ['launch', 'café'])
+        self.assertEqual(tags.explicit('no tags here'), [])
+
+    def test_vocabulary_keeps_recurring_subject_tags(self):
+        tasks = [
+            {'tags': ['content', 'video'], 'archived': False},
+            {'tags': ['content', 'add', 'gifts'], 'archived': False},
+            {'tags': ['video', 'old'], 'archived': True},
+        ]
+        self.assertEqual(tags.vocabulary(tasks), ['content'])
+
+    def test_fold_collapses_plural_duplicates_to_the_shorter_form(self):
+        tasks = [
+            {'tags': ['product', 'content'], 'archived': False},
+            {'tags': ['products', 'content'], 'archived': False},
+        ]
+        self.assertEqual(tags.fold(tasks), {'products': 'product'})
+
+    def test_fold_prefers_the_spelling_with_more_tasks(self):
+        tasks = [
+            {'tags': ['products'], 'archived': False},
+            {'tags': ['products'], 'archived': False},
+            {'tags': ['product'], 'archived': False},
+        ]
+        self.assertEqual(tags.fold(tasks), {'product': 'products'})
+
+    def test_fold_keeps_established_tags_and_folds_the_rare_variant(self):
+        tasks = [
+            {'tags': ['gifts'], 'archived': False},
+            {'tags': ['gifts'], 'archived': False},
+            {'tags': ['gift'], 'archived': False},
+            {'tags': ['video'], 'archived': False},
+        ]
+        self.assertEqual(tags.fold(tasks), {'gift': 'gifts'})
 
 
 if __name__ == '__main__':

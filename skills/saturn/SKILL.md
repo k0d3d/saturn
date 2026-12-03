@@ -70,8 +70,10 @@ The offline script accepts the same lowercase/underscore-free names:
 `add-note`, `update-note`, `pin-note`, `archive-note`, `restore-note`,
 `settings`, `settings-set`.
 
-Task titles are tagged deterministically on add and rename; `saturn tags run`
-asks OpenCode's DeepSeek model to refine them at configured hours.
+Tags come from the model. Adding or renaming a task queues a quick pass through
+OpenCode's DeepSeek model, and a 15-minute timer sweeps anything it missed;
+`saturn tags run` processes the queue now and `saturn tags retag` clears and
+rebuilds every tag from the titles.
 
 ## Data shapes
 
