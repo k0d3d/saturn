@@ -60,6 +60,15 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(state['tasks'][0]['archived'], False)
         self.assertEqual(len(list((Path(self.temp.name) / 'omaowl-backups').glob('agent-*/workspace.json'))), 1)
 
+    def test_set_body_edits_task_notes_without_touching_the_title(self):
+        task_id = self.call('add-task', 'Plan launch')['id']
+        self.assertEqual(self.call('set-body', task_id, 'Draft the announcement')['ok'], True)
+        task = self.call('get')['tasks'][0]
+        self.assertEqual(task['title'], 'Plan launch')
+        self.assertEqual(task['body'], 'Draft the announcement')
+        self.assertEqual(self.call('set-body', task_id, 'x' * 12000)['ok'], True)
+        self.assertEqual(len(self.call('get')['tasks'][0]['body']), 10000)
+
     def test_notes_create_search_pin_and_archive(self):
         created = self.call('add-note', 'Voice plan', 'Try OpenCode voice', 'ai, voice', '2026-11-24')
         note_id = created['id']

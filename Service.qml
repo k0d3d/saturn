@@ -243,6 +243,16 @@ Item {
         requestTagRefinement();
         return true;
     }
+    function setTaskBody(id, body) {
+        var t = findTask(id);
+        if (!t || !ready || error) return false;
+        var text = String(body || "").slice(0, 10000);
+        if (String(t.body || "") === text) return true;
+        t.body = text;
+        t.updatedAt = Date.now();
+        changed(true, true);
+        return true;
+    }
     // Tags are lowercased and de-duplicated so the graph gets one node per theme
     // instead of near-duplicates that read as separate clusters.
     function setTaskTags(id, raw) {
@@ -369,6 +379,10 @@ Item {
             return JSON.stringify({ok: true, id: first});
         }
         if (cmd === "due") { root.setTaskDue(first, second); return JSON.stringify({ok: true, id: first, due: second || null}); }
+        if (cmd === "body") {
+            var saved = root.setTaskBody(first, second);
+            return JSON.stringify({ok: saved, id: first});
+        }
         if (cmd === "tags") {
             var tagged = root.setTaskTags(first, second);
             var item = root.findTask(first);
@@ -698,10 +712,10 @@ Item {
                 root.recordAgentAction(cmd);
                 return JSON.stringify({ok: saved, settings: root.workspace.settings});
             }
-            if (cmd === "tasks" || cmd === "add-task" || cmd === "complete-task" || cmd === "archive-task" || cmd === "restore-task" || cmd === "set-due" || cmd === "set-tags") {
+            if (cmd === "tasks" || cmd === "add-task" || cmd === "complete-task" || cmd === "archive-task" || cmd === "restore-task" || cmd === "set-due" || cmd === "set-body" || cmd === "set-tags") {
                 var tmap = {"tasks": a || "list", "add-task": "add", "complete-task": "complete",
                             "archive-task": "archive", "restore-task": "restore", "set-due": "due",
-                            "set-tags": "tags"};
+                            "set-body": "body", "set-tags": "tags"};
                 var target = tmap[cmd] || "list";
                 var taskArgs = cmd === "tasks" ? [b, c] : [a, b];
                 var result = root.tasksCommand(target, taskArgs[0] || "", taskArgs[1] || "");

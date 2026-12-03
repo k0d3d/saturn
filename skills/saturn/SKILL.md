@@ -54,6 +54,7 @@ saturn data complete-task <id>          # toggles done/completedAt
 saturn data archive-task <id>           # hides from active views
 saturn data restore-task <id>
 saturn data set-due <id> YYYY-MM-DD      # empty value clears the date
+saturn data set-body <id> "note text"     # writes the task body
 saturn data set-tags <id> "tag1,tag2"    # replaces the task's tags
 saturn data add-note "Title" "Body" "tag1,tag2" [YYYY-MM-DD]
 saturn data update-note <id> "Title" "Body" "tag1,tag2"
@@ -66,7 +67,7 @@ saturn tags run                  # force the DeepSeek tag-refinement pass
 
 The offline script accepts the same lowercase/underscore-free names:
 `get`, `status`, `sync-status`, `tasks-list`, `notes-list`, `search`,
-`add-task`, `complete-task`, `archive-task`, `restore-task`, `set-due`, `set-tags`,
+`add-task`, `complete-task`, `archive-task`, `restore-task`, `set-due`, `set-body`, `set-tags`,
 `add-note`, `update-note`, `pin-note`, `archive-note`, `restore-note`,
 `settings`, `settings-set`.
 

@@ -155,6 +155,7 @@ PanelWindow {
     property string editingTaskId: ""
     property string dueTaskId: ""
     property string taskDraft: ""
+    property string taskBodyDraft: ""
     property string dueDraft: ""
     property var graphRelated: []
     readonly property var noteTints: [
@@ -313,11 +314,16 @@ PanelWindow {
         if (!dash.selectedTaskId) return;
         graphQuery.exec(["python3", dash.graphScript, "neighbors", "task:" + dash.selectedTaskId, "1"]);
     }
-    function editTask(task) {
+    function editTask(task, focusDetail) {
         if (!task) return;
         dash.selectedTaskId = task.id;
         dash.editingTaskId = task.id;
         dash.taskDraft = task.title || "";
+        dash.taskBodyDraft = task.body || "";
+        if (focusDetail) Qt.callLater(function() {
+            detailTitleField.forceActiveFocus();
+            detailTitleField.selectAll();
+        });
     }
     function editDue(task) {
         if (!task) return;
@@ -327,8 +333,15 @@ PanelWindow {
     }
     function commitTask() {
         if (!dash.editingTaskId) return;
-        dash.store.renameTask(dash.editingTaskId, dash.taskDraft);
+        var id = dash.editingTaskId;
+        if (dash.taskDraft.trim()) dash.store.renameTask(id, dash.taskDraft);
+        dash.store.setTaskBody(id, dash.taskBodyDraft);
         dash.editingTaskId = "";
+    }
+    function cancelTaskEdit() {
+        dash.editingTaskId = "";
+        dash.taskDraft = "";
+        dash.taskBodyDraft = "";
     }
     function commitDue() {
         if (!dash.dueTaskId) return;
@@ -342,7 +355,7 @@ PanelWindow {
     // Escape has to work even when a text field owns focus, so it also exists as
     // a window shortcut instead of only on the page's key handler.
     function handleEscape() {
-        if (dash.editingTaskId) { dash.editingTaskId = ""; return; }
+        if (dash.editingTaskId) { dash.cancelTaskEdit(); return; }
         if (dash.dueTaskId) { dash.dueTaskId = ""; return; }
         if (dash.focusedCard === "notes" && dash.notesView !== "board") { dash.returnToBoard(); return; }
         if (dash.focusedCard) { dash.focusedCard = ""; return; }
@@ -1305,8 +1318,24 @@ PanelWindow {
                         anchors.top: parent.top; anchors.bottom: parent.bottom
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 32; spacing: 0
+                            TextField {
+                                id: detailTitleField
+                                Layout.fillWidth: true; Layout.maximumWidth: 760
+                                visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                text: dash.taskDraft
+                                onTextChanged: if (visible) dash.taskDraft = text
+                                onAccepted: dash.commitTask()
+                                Keys.onEscapePressed: dash.cancelTaskEdit()
+                                placeholderText: "Task title"
+                                placeholderTextColor: theme.alpha(theme.text, 0.35)
+                                color: theme.text; font.family: theme.font
+                                font.pixelSize: 24; font.weight: Font.Medium
+                                padding: 2; background: null
+                                selectionColor: theme.accent; selectedTextColor: theme.background
+                            }
                             Label {
                                 Layout.fillWidth: true; Layout.maximumWidth: 760
+                                visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
                                 text: dash.selectedTask ? dash.selectedTask.title : dash.taskView === "Tags" ? "Browse by theme" : "Select a task"
                                 font.pixelSize: 24; font.weight: Font.Medium; lineHeight: 1.2
                                 wrapMode: Text.Wrap
@@ -1373,13 +1402,36 @@ PanelWindow {
                                     id: detailBody
                                     width: parent.width
                                     spacing: 26
+                                    TextArea {
+                                        id: detailBodyField
+                                        width: parent.width
+                                        height: Math.max(implicitHeight, 140)
+                                        visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                        text: dash.taskBodyDraft
+                                        onTextChanged: if (visible) dash.taskBodyDraft = text
+                                        placeholderText: "Add a note — context, next step, anything worth keeping."
+                                        placeholderTextColor: theme.alpha(theme.text, 0.35)
+                                        color: theme.alpha(theme.text, 0.88)
+                                        wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText
+                                        selectByMouse: true
+                                        font.family: theme.font; font.pixelSize: 14
+                                        padding: 0; background: null
+                                        selectionColor: theme.accent; selectedTextColor: theme.background
+                                        Keys.onPressed: function(event) {
+                                            if (event.key === Qt.Key_Escape) { dash.cancelTaskEdit(); event.accepted = true; }
+                                            else if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                                                dash.commitTask(); event.accepted = true;
+                                            }
+                                        }
+                                    }
                                     Label {
                                         width: parent.width
+                                        visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
                                         text: dash.selectedTask && dash.selectedTask.body
                                             ? dash.selectedTask.body
                                             : dash.taskView === "Tags"
                                                 ? "Tags link tasks, notes and daily entries. Pick one to filter the list."
-                                                : "No notes on this task."
+                                                : "No notes on this task. Use Edit to add one."
                                         color: dash.selectedTask && dash.selectedTask.body ? theme.alpha(theme.text, 0.80) : theme.alpha(theme.text, 0.35)
                                         wrapMode: Text.Wrap; font.pixelSize: 14; lineHeight: 1.65
                                     }
@@ -1447,8 +1499,19 @@ PanelWindow {
                                     }
                                 }
                                 ActionButton {
+                                    visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                    icon: "check"; text: "Save"
+                                    onClicked: dash.commitTask()
+                                }
+                                ActionButton {
+                                    visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                    icon: "x"; text: "Cancel"
+                                    onClicked: dash.cancelTaskEdit()
+                                }
+                                ActionButton {
+                                    visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
                                     icon: "pencil"; text: "Edit"
-                                    onClicked: dash.editTask(dash.selectedTask)
+                                    onClicked: dash.editTask(dash.selectedTask, true)
                                 }
                                 IconButton {
                                     iconName: dash.selectedTask && dash.selectedTask.archived ? "undo" : "archive"

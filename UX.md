@@ -128,7 +128,10 @@ Expanded Tasks is one card split into two panes, not two cards. The list side is
 single hairline runs from the card's top edge to its bottom edge between them.
 The right pane has no border or radius of its own: the full title, metadata,
 body and connections sit directly on the card. The list truncates; the pane
-never does.
+never does. `Edit` turns the title and the note into fields in that pane and
+puts the cursor at the end of the title; `Save` (or `Ctrl`/`Cmd`+`Enter`) writes
+both, and `Cancel` or `Escape` leaves the task untouched. Double-clicking a row
+still renames the title in the list without leaving the grid.
 
 A `Tags` tab turns the list pane into a tag cloud: chips sized by how often a tag
 appears. Picking one switches to `All` with that tag filtered and selects the
