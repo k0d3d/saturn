@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,6 +32,9 @@ import workspace_api as api  # noqa: E402
 
 LEDGER = 'llm-tags.json'
 LOCK = 'llm-tags.lock'
+
+class QuotaError(RuntimeError):
+    """The provider has exhausted its free quota."""
 
 
 def output(payload):
@@ -171,18 +174,34 @@ def opencode_call(model, prompt, timeout):
     command = ['opencode', 'run', '--archived', '--format', 'json', '--model', model, prompt]
     completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                                stdin=subprocess.DEVNULL)
-    if completed.returncode != 0:
-        raise RuntimeError((completed.stderr or 'opencode failed').strip().splitlines()[-1][:200])
     pieces = []
+    session_id = None
+    error = None
     for line in completed.stdout.splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
+        candidate = event.get('sessionID')
+        if isinstance(candidate, str) and re.fullmatch(r'ses_[A-Za-z0-9]+', candidate):
+            session_id = candidate
+        if event.get('type') == 'error':
+            error = event.get('error') or {}
         if event.get('type') == 'text':
             part = event.get('part') or {}
             if isinstance(part.get('text'), str):
                 pieces.append(part['text'])
+    if session_id:
+        archived = subprocess.run(
+            ['opencode', 'api', 'patch', '/api/session/' + session_id,
+             '--data', '{"archived":true}'],
+            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+        if archived.returncode:
+            raise RuntimeError('Could not archive tagging session ' + session_id)
+    if completed.returncode != 0 or error:
+        if isinstance(error, dict) and error.get('type') == 'provider.free-limit':
+            raise QuotaError(str(error.get('message') or 'Free usage limit reached'))
+        raise RuntimeError((completed.stderr or 'opencode failed').strip().splitlines()[-1][:200])
     return ''.join(pieces)
 
 
@@ -236,6 +255,14 @@ def run(state=None, llm=None, now=None, ledger=None, call_model=None, apply_tags
     own_ledger = ledger is None
     if own_ledger:
         ledger = load_ledger()
+    now = now or datetime.now()
+    cooldown = ledger.get('quotaCooldown') or {}
+    try:
+        blocked_until = datetime.fromisoformat(cooldown.get('until', ''))
+        if cooldown.get('model') == llm['model'] and now < blocked_until:
+            return {'status': 'skipped', 'reason': 'quota-cooldown', 'until': cooldown['until'], 'processed': 0}
+    except (TypeError, ValueError):
+        pass
     tasks = pending_tasks(state, ledger, llm['batch'])
     if not tasks:
         if own_ledger:
@@ -260,9 +287,15 @@ def run(state=None, llm=None, now=None, ledger=None, call_model=None, apply_tags
             applied[task_id] = next_tags
             ledger['hashes'][task_id] = title_hash(task.get('title'))
         apply_fold(state, applied, apply_fn)
+    except QuotaError as error:
+        ledger['quotaCooldown'] = {'model': llm['model'], 'until': (now + timedelta(hours=24)).isoformat()}
+        if own_ledger:
+            save_ledger(ledger)
+        return {'status': 'error', 'reason': str(error)[:200], 'processed': 0}
     except Exception as error:
         return {'status': 'error', 'reason': str(error)[:200], 'processed': 0}
-    ledger['lastRun'] = (now or datetime.now()).isoformat(timespec='seconds')
+    ledger.pop('quotaCooldown', None)
+    ledger['lastRun'] = now.isoformat(timespec='seconds')
     if own_ledger:
         save_ledger(ledger)
     return {'status': 'ok', 'processed': len(applied), 'tags': applied}

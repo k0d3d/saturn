@@ -10,6 +10,36 @@ class LlmTagsTest(unittest.TestCase):
     def setUp(self):
         self.llm = settings.fresh()['llm']
 
+    def test_quota_failure_cools_down_and_keeps_tasks_pending(self):
+        from datetime import datetime, timedelta
+        state = {'tasks': [{'id': 'a', 'title': 'Buy milk', 'tags': []}]}
+        ledger = {'hashes': {}}
+        now = datetime(2026, 12, 4, 13, 0)
+        def fail(model, prompt):
+            raise llm_tags.QuotaError('free limit')
+        result = llm_tags.run(state, self.llm, now, ledger, call_model=fail)
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('a', ledger['hashes'])
+        result = llm_tags.run(state, self.llm, now + timedelta(minutes=15), ledger,
+                              call_model=lambda *args: self.fail('cooldown must prevent calls'))
+        self.assertEqual(result['reason'], 'quota-cooldown')
+
+    def test_failed_cli_session_is_explicitly_archived(self):
+        import subprocess
+        from types import SimpleNamespace
+        events = '{"type":"error","sessionID":"ses_test","error":{"type":"provider.free-limit","message":"limit"}}\n'
+        calls = []
+        def invoke(command, **kwargs):
+            calls.append(command)
+            if command[1] == 'run':
+                return SimpleNamespace(returncode=1, stdout=events, stderr='')
+            return SimpleNamespace(returncode=0, stdout='', stderr='')
+        with patch.object(llm_tags.subprocess, 'run', side_effect=invoke):
+            with self.assertRaises(llm_tags.QuotaError):
+                llm_tags.opencode_call('opencode/model', 'prompt', 30)
+        self.assertEqual(calls[1][:3], ['opencode', 'api', 'patch'])
+        self.assertIn('ses_test', calls[1][3])
+
     def test_title_hash_tracks_the_title_only(self):
         self.assertEqual(llm_tags.title_hash('Buy milk'), llm_tags.title_hash('Buy milk'))
         self.assertNotEqual(llm_tags.title_hash('Buy milk'), llm_tags.title_hash('Buy bread'))

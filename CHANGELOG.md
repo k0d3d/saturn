@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A quota failure in the AI tagger now sets a 24-hour cooldown instead of retrying every 15 minutes, and every tagging session it can identify (including failed ones) is explicitly archived, so scripted runs no longer pile up as untitled sessions in Session Explorer.
 - The bar icon is now Saturn's own glyph in a one-glyph icon font, not a fixed-colour PNG: the shell tints it with the bar's foreground and active colours like every built-in icon, so it follows each Omarchy theme (including a transparent bar) and sits at the same optical size. The dashboard keeps the full-colour animated mark; `scripts/build_icon_font.py` rebuilds `assets/SaturnIcons.ttf` from the simplified outline.
 - Checking, archiving or restoring a task no longer throws the task list back to the top. The list remembers the rows at the top of the viewport and re-anchors them after the model rebuilds, and when the row you just checked was the anchor the next visible row takes its place, so the list shifts by exactly one row instead of jumping home.
 - The expanded task card is now editable: `Edit` turns the title and the note into fields in the detail pane, focuses the title, and `Save` (or Ctrl/Cmd+Enter) writes both while `Cancel` or Escape discards. Before, `Edit` only swapped the title in the list behind the pane, so it looked like nothing happened, and there was no way to add a note at all. `saturn data set-body <id> "..."` exposes the same edit to agents.
