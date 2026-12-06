@@ -55,6 +55,39 @@ def first_row(path):
     return width, result
 
 
+def glyph_for_codepoint(font_path, codepoint):
+    """Return the glyph id a TrueType font maps a codepoint to, or 0."""
+    data = font_path.read_bytes()
+    tables = {}
+    for index in range(int.from_bytes(data[4:6], "big")):
+        record = data[12 + index * 16:28 + index * 16]
+        tag, _, offset, length = struct.unpack(">4sIII", record)
+        tables[tag] = (offset, length)
+    cmap, _ = tables[b"cmap"]
+    count = int.from_bytes(data[cmap + 2:cmap + 4], "big")
+    for index in range(count):
+        record = data[cmap + 4 + index * 8:cmap + 12 + index * 8]
+        _, _, offset = struct.unpack(">HHI", record)
+        base = cmap + offset
+        if int.from_bytes(data[base:base + 2], "big") != 4:
+            continue
+        segments = int.from_bytes(data[base + 6:base + 8], "big") // 2
+        ends = struct.unpack(f">{segments}H", data[base + 14:base + 14 + segments * 2])
+        starts = struct.unpack(f">{segments}H", data[base + 16 + segments * 2:base + 16 + segments * 4])
+        deltas = struct.unpack(f">{segments}h", data[base + 16 + segments * 4:base + 16 + segments * 6])
+        ranges = struct.unpack(f">{segments}H", data[base + 16 + segments * 6:base + 16 + segments * 8])
+        for segment in range(segments):
+            if not starts[segment] <= codepoint <= ends[segment]:
+                continue
+            if ranges[segment] == 0:
+                return (codepoint + deltas[segment]) & 0xFFFF
+            address = (base + 16 + segments * 6 + segment * 2 + ranges[segment]
+                       + (codepoint - starts[segment]) * 2)
+            glyph = int.from_bytes(data[address:address + 2], "big")
+            return (glyph + deltas[segment]) & 0xFFFF if glyph else 0
+    return 0
+
+
 class BrandMarkTests(unittest.TestCase):
     def test_png_mark_has_a_transparent_background(self):
         width, row = first_row(ROOT / "assets" / "saturn.png")
@@ -64,6 +97,11 @@ class BrandMarkTests(unittest.TestCase):
     def test_svg_mark_has_no_full_canvas_backdrop(self):
         svg = (ROOT / "assets" / "saturn.svg").read_text()
         self.assertNotIn("M 0 0 L 2048 0 L 2048 2048 L 0 2048 L 0 0 z", svg)
+
+    def test_bar_icon_font_maps_the_saturn_glyph(self):
+        font = ROOT / "assets" / "SaturnIcons.ttf"
+        self.assertTrue(font.exists(), "run scripts/build_icon_font.py")
+        self.assertGreater(glyph_for_codepoint(font, 0xE900), 0)
 
 
 if __name__ == "__main__":

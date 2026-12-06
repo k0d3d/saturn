@@ -36,11 +36,16 @@ BarWidget {
     Timer { id: refreshAfterAction; interval: 150; onTriggered: root.refreshState() }
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
+    // The bar mark is a glyph, not a raster: the shell draws it with the bar's
+    // own foreground (and active colour) so it follows every Omarchy theme,
+    // including a transparent bar, exactly like the built-in icons.
+    FontLoader { id: saturnGlyph; source: Qt.resolvedUrl("assets/SaturnIcons.ttf") }
     BarIconButton {
         id: button
         anchors.fill: parent
         bar: root.bar
-        iconComponent: Component { Image { source: Qt.resolvedUrl("assets/saturn.png"); fillMode: Image.PreserveAspectFit; sourceSize.width: 40; sourceSize.height: 40; mipmap: true } }
+        text: "\ue900"
+        fontFamily: saturnGlyph.name
         active: root.opened || root.focusRunning
         interactive: true
         tooltipText: (root.focusRunning ? "Saturn · " + (root.service ? root.service.timerText : root.remoteState.timer) : "Saturn · Tasks, focus, notes and calendar") + "\nClick for the full workspace"
