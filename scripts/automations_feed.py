@@ -132,7 +132,7 @@ def feed_rows(automations, now, days=7, back=7):
     still appears on the day it failed; recurring triggers only expand forward
     because their history is not stored.
     """
-    local = dt.datetime.now().astimezone()
+    local = dt.datetime.fromtimestamp(int(now) / 1000, dt.timezone.utc).astimezone()
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     window_start_ms = int((start - dt.timedelta(days=max(int(back), 0))).timestamp() * 1000)
     end_ms = int((start + dt.timedelta(days=max(int(days), 1))).timestamp() * 1000)
