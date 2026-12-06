@@ -140,6 +140,39 @@ PanelWindow {
         if (!key) return;
         dash.expandedTaskId = dash.expandedTaskId === key ? "" : key;
     }
+    // Checking a task removes it from views like Today, which rebuilds the
+    // model and resets the list to the top. Anchor the rows at the top of the
+    // viewport so the person stays where they were working; if the row they
+    // just checked is the anchor, the next visible row takes over.
+    property var taskScrollAnchors: []
+    function captureTaskScroll() {
+        dash.taskScrollAnchors = [];
+        if (!taskList.visible || taskList.contentY <= 0) return;
+        var top = taskList.contentY;
+        for (var i = 0; i < dash.taskItems.length && dash.taskScrollAnchors.length < 3; i++) {
+            var item = dash.taskItems[i];
+            if (!item || item.group) continue;
+            var row = taskList.itemAtIndex(i);
+            if (!row || row.y + row.height <= top) continue;
+            dash.taskScrollAnchors.push({ id: item.task.id, offset: top - row.y });
+        }
+    }
+    function restoreTaskScroll() {
+        var anchors = dash.taskScrollAnchors;
+        dash.taskScrollAnchors = [];
+        for (var a = 0; a < anchors.length; a++) {
+            var index = -1;
+            for (var i = 0; i < dash.taskItems.length; i++) {
+                var item = dash.taskItems[i];
+                if (item && !item.group && item.task.id === anchors[a].id) { index = i; break; }
+            }
+            if (index < 0) continue;
+            taskList.positionViewAtIndex(index, ListView.Beginning);
+            var offset = anchors[a].offset;
+            Qt.callLater(function() { taskList.contentY = Math.max(0, taskList.contentY + offset); });
+            return;
+        }
+    }
     // One flat model: a date header, then the tasks created that day. Keeping
     // headers in the model avoids ListView section quirks with this delegate.
     readonly property var taskItems: {
@@ -1018,6 +1051,7 @@ PanelWindow {
                                 visible: dash.taskView !== "Tags"
                                 clip: true; spacing: 4; topMargin: 2; bottomMargin: 2
                                 model: dash.taskItems
+                                onModelChanged: Qt.callLater(dash.restoreTaskScroll)
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded; width: 4
                                     background: null
@@ -1100,7 +1134,11 @@ PanelWindow {
                                             }
                                             MouseArea {
                                                 anchors.fill: parent
-                                                onClicked: { dash.store.toggleTask(taskRow.task.id); taskCheckBounce.start(); }
+                                                onClicked: {
+                                                    dash.captureTaskScroll();
+                                                    dash.store.toggleTask(taskRow.task.id);
+                                                    taskCheckBounce.start();
+                                                }
                                             }
                                             Accessible.name: taskRow.task.done ? "Reopen task" : "Complete task"
                                             NumberAnimation {
@@ -1200,6 +1238,7 @@ PanelWindow {
                                                 iconSize: 14
                                                 label: dash.taskView === "Archive" ? "Restore task" : "Archive task"
                                                 onClicked: {
+                                                    dash.captureTaskScroll();
                                                     if (dash.taskView === "Archive") dash.store.restoreTask(taskRow.task.id);
                                                     else { dash.store.archiveTask(taskRow.task.id); Qt.callLater(dash.selectFirstTask); }
                                                 }
@@ -1518,6 +1557,7 @@ PanelWindow {
                                     label: "Archive selected task"
                                     onClicked: {
                                         if (!dash.selectedTask) return;
+                                        dash.captureTaskScroll();
                                         if (dash.selectedTask.archived) dash.store.restoreTask(dash.selectedTask.id);
                                         else { dash.store.archiveTask(dash.selectedTask.id); Qt.callLater(dash.selectFirstTask); }
                                     }

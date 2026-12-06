@@ -121,7 +121,9 @@ grid is showing.
 
 Rows are grouped by the day they were created, newest group first, with a quiet
 uppercase date header and a count. Tasks with no creation stamp close the list
-under `Older`.
+under `Older`. Checking or archiving a task rebuilds the list; the viewport
+stays anchored to the rows you were looking at instead of jumping to the top,
+and when the row you just checked leaves the view the next row takes its place.
 
 Expanded Tasks is one card split into two panes, not two cards. The list side is
 40% and a shade darker; the detail side is 60% and is the card surface itself. A
