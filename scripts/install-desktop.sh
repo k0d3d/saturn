@@ -44,4 +44,31 @@ Exec="{exe}" command
 ''')
 PY
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$data_dir/applications"; fi
+# Frequent timer for the LLM tag pass, a safety net behind the shell's own
+# on-add pass. settings.llm.enabled can switch both of them off.
+if command -v systemctl >/dev/null; then
+  units="$HOME/.config/systemd/user"
+  mkdir -p "$units"
+  cat > "$units/saturn-llm-tags.service" <<'UNIT'
+[Unit]
+Description=Saturn LLM tag refinement
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/saturn tags run
+UNIT
+  cat > "$units/saturn-llm-tags.timer" <<'UNIT'
+[Unit]
+Description=Run Saturn LLM tag refinement every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  systemctl --user enable --now saturn-llm-tags.timer >/dev/null 2>&1 || true
+fi
 printf 'App launcher installed. Open Saturn from your application menu.\n'

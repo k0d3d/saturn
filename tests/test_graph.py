@@ -159,6 +159,75 @@ class GraphTests(unittest.TestCase):
         self.assertIn('task:t1', [row['key'] for row in found])
         self.assertIn('supports', [row['relation'] for row in found])
 
+    def last_refresh(self):
+        db = graph.connect()
+        try:
+            row = db.execute("SELECT value FROM meta WHERE key='last_refresh'").fetchone()
+            return int(row['value']) if row else None
+        finally:
+            db.close()
+
+    def edge_exists(self, src, relation, dst):
+        db = graph.connect()
+        try:
+            return db.execute('SELECT 1 FROM edges WHERE src=? AND relation=? AND dst=?',
+                              (src, relation, dst)).fetchone() is not None
+        finally:
+            db.close()
+
+    def test_help_never_mutates_the_graph(self):
+        self.call('reindex')
+        before = self.last_refresh()
+        result = self.call('reindex', '--help')
+        self.assertTrue(result['ok'])
+        self.assertIn('Usage:', result['usage'])
+        self.assertEqual(self.last_refresh(), before)
+
+    def test_extra_arguments_are_rejected_without_mutating(self):
+        self.call('reindex')
+        before = self.last_refresh()
+        result = self.call('reindex', 'unexpected')
+        self.assertFalse(result['ok'])
+        self.assertIn('Usage:', result['error'])
+        self.assertEqual(self.last_refresh(), before)
+
+    def test_status_refreshes_workspace_before_reporting(self):
+        self.call('reindex')
+        state = json.loads(self.workspace.read_text())
+        state['tasks'][0]['tags'] = ['fresh']
+        self.workspace.write_text(json.dumps(state))
+        self.call('status')
+        self.assertTrue(self.edge_exists('task:t1', 'tagged', 'tag:fresh'))
+
+    def test_resolve_finds_a_note_added_since_last_refresh(self):
+        self.call('reindex')
+        state = json.loads(self.workspace.read_text())
+        state['notesV2'].append(dict(state['notesV2'][0], id='f1', title='Fresh Note'))
+        self.workspace.write_text(json.dumps(state))
+        self.assertEqual(self.call('resolve', 'Fresh Note')['key'], 'note:f1')
+
+    def test_forget_survives_later_graph_commands(self):
+        self.call('forget', 'note:n1')
+        self.assertNotIn('note:n1', [row['key'] for row in
+                                     self.call('neighbors', 'task:t1')['nodes']])
+        self.assertNotIn('note:n1', [row['key'] for row in
+                                     self.call('list', 'nodes')['nodes']])
+
+    def test_unlink_of_implicit_edge_survives_refresh(self):
+        self.call('reindex')
+        result = self.call('unlink', 'task:t1', 'tagged', 'tag:work')
+        self.assertEqual(result['deleted'], 1)
+        self.call('reindex')
+        self.assertFalse(self.edge_exists('task:t1', 'tagged', 'tag:work'))
+
+    def test_link_can_restore_an_unlinked_edge(self):
+        self.call('link', 'task:t1', 'supports', 'note:n1')
+        self.call('unlink', 'task:t1', 'supports', 'note:n1')
+        self.call('link', 'task:t1', 'supports', 'note:n1')
+        found = self.call('neighbors', 'task:t1')['nodes']
+        self.assertTrue(any(row['key'] == 'note:n1' and row['origin'] == 'agent'
+                            for row in found))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -65,6 +65,11 @@ def connect():
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
             UNIQUE(src, dst, relation));
+        CREATE TABLE IF NOT EXISTS suppressed_nodes (
+            key TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS suppressed_edges (
+            src TEXT NOT NULL, dst TEXT NOT NULL, relation TEXT NOT NULL,
+            created_at INTEGER NOT NULL, PRIMARY KEY(src, dst, relation));
         CREATE INDEX IF NOT EXISTS edges_src ON edges(src);
         CREATE INDEX IF NOT EXISTS edges_dst ON edges(dst);
     ''')
@@ -74,6 +79,15 @@ def connect():
 
 def now():
     return int(time.time() * 1000)
+
+
+def suppressed_nodes(db):
+    return {row['key'] for row in db.execute('SELECT key FROM suppressed_nodes')}
+
+
+def suppressed_edges(db):
+    return {(row['src'], row['dst'], row['relation']) for row in
+            db.execute('SELECT src,dst,relation FROM suppressed_edges')}
 
 
 def read_workspace():
@@ -134,10 +148,13 @@ def resolve(db, reference):
     ref = str(reference or '').strip().strip('[]')
     if not ref or len(ref) > 200:
         return None
-    if KEY.match(ref) and db.execute('SELECT 1 FROM nodes WHERE key=?', (ref,)).fetchone():
+    hidden = suppressed_nodes(db)
+    if KEY.match(ref) and ref not in hidden and \
+            db.execute('SELECT 1 FROM nodes WHERE key=?', (ref,)).fetchone():
         return ref
     rows = db.execute('SELECT key FROM nodes WHERE lower(title)=lower(?) AND stale=0',
                       (ref,)).fetchall()
+    rows = [row for row in rows if row['key'] not in hidden]
     if len(rows) == 1:
         return rows[0]['key']
     return None
@@ -174,8 +191,12 @@ def refresh():
     stamp = now()
     db = connect()
     try:
+        hidden_nodes = suppressed_nodes(db)
+        hidden_edges = suppressed_edges(db)
         with db:
             for key, (title, archived, updated) in wanted.items():
+                if key in hidden_nodes:
+                    continue
                 db.execute('''INSERT INTO nodes(key, kind, title, archived, stale, updated_at)
                               VALUES(?,?,?,?,0,?)
                               ON CONFLICT(key) DO UPDATE SET
@@ -184,21 +205,23 @@ def refresh():
                                 updated_at=excluded.updated_at''',
                            (key, key.split(':', 1)[0], title[:500], int(archived), updated))
             for row in db.execute("SELECT key FROM nodes WHERE stale=0 AND key NOT LIKE 'tag:%'"):
-                if row['key'] not in wanted:
+                if row['key'] not in wanted and row['key'] not in hidden_nodes:
                     db.execute('UPDATE nodes SET stale=1, archived=1 WHERE key=?', (row['key'],))
             db.execute("DELETE FROM edges WHERE origin IN ('wiki','tag','mention')")
             for task in state.get('tasks', []) + state.get('notesV2', []):
                 key = ('task:' if 'completedAt' in task else 'note:') + task['id']
                 for tag in task.get('tags', []):
                     tag_key = 'tag:' + str(tag)[:80]
-                    if tag_key in wanted:
+                    if tag_key in wanted and key not in hidden_nodes and \
+                            (key, tag_key, 'tagged') not in hidden_edges:
                         db.execute('''INSERT OR IGNORE INTO edges
                                       (src,dst,relation,origin,label,created_at,updated_at)
                                       VALUES(?,?,?,?,?,?,?)''',
                                    (key, tag_key, 'tagged', 'tag', str(tag)[:80], stamp, stamp))
             for key, raw in wiki_targets(state):
                 target = resolve(db, raw)
-                if target and target != key:
+                if target and target != key and key not in hidden_nodes and \
+                        (key, target, 'references') not in hidden_edges:
                     db.execute('''INSERT OR IGNORE INTO edges
                                   (src,dst,relation,origin,label,created_at,updated_at)
                                   VALUES(?,?,?,?,?,?,?)''',
@@ -206,7 +229,8 @@ def refresh():
             for key, body in mention_bodies(state):
                 for raw in MENTION.findall(body or ''):
                     target = resolve_mention(db, raw)
-                    if target and target != key:
+                    if target and target != key and key not in hidden_nodes and \
+                            (key, target, 'mentions') not in hidden_edges:
                         db.execute('''INSERT OR IGNORE INTO edges
                                       (src,dst,relation,origin,label,created_at,updated_at)
                                       VALUES(?,?,?,?,?,?,?)''',
@@ -231,7 +255,6 @@ def node_row(db, key):
 def link(src, relation, dst, label=''):
     if not RELATION.match(str(relation or '')):
         return {'ok': False, 'error': 'Relation must be 1-40 lowercase letters, digits, - or _'}
-    refresh()
     db = connect()
     try:
         source, target = resolve(db, src), resolve(db, dst)
@@ -241,6 +264,8 @@ def link(src, relation, dst, label=''):
             return {'ok': False, 'error': 'A node cannot link to itself'}
         stamp = now()
         with db:
+            db.execute('DELETE FROM suppressed_edges WHERE src=? AND dst=? AND relation=?',
+                       (source, target, relation))
             db.execute('''INSERT INTO edges(src,dst,relation,origin,label,created_at,updated_at)
                           VALUES(?,?,?,?,?,?,?)
                           ON CONFLICT(src,dst,relation) DO UPDATE SET
@@ -252,7 +277,6 @@ def link(src, relation, dst, label=''):
 
 
 def unlink(src, relation, dst):
-    refresh()
     db = connect()
     try:
         source, target = resolve(db, src), resolve(db, dst)
@@ -261,6 +285,8 @@ def unlink(src, relation, dst):
         with db:
             cursor = db.execute('DELETE FROM edges WHERE src=? AND dst=? AND relation=?',
                                 (source, target, relation))
+            db.execute('INSERT OR REPLACE INTO suppressed_edges(src,dst,relation,created_at) '
+                       'VALUES(?,?,?,?)', (source, target, relation, now()))
         return {'ok': True, 'deleted': cursor.rowcount}
     finally:
         db.close()
@@ -268,7 +294,6 @@ def unlink(src, relation, dst):
 
 def neighbours(start, depth=1, relation=None):
     depth = max(1, min(int(depth or 1), 4))
-    refresh()
     db = connect()
     try:
         origin = resolve(db, start)
@@ -301,7 +326,6 @@ def neighbours(start, depth=1, relation=None):
 
 
 def backlinks(key, relation=None):
-    refresh()
     db = connect()
     try:
         target = resolve(db, key)
@@ -323,7 +347,6 @@ def backlinks(key, relation=None):
 
 def path(source, target, max_depth=6):
     max_depth = max(1, min(int(max_depth or 6), 8))
-    refresh()
     db = connect()
     try:
         start, finish = resolve(db, source), resolve(db, target)
@@ -384,6 +407,8 @@ def forget(key):
         if not target:
             return {'ok': False, 'error': 'Node could not be resolved uniquely'}
         with db:
+            db.execute('INSERT OR REPLACE INTO suppressed_nodes(key,created_at) VALUES(?,?)',
+                       (target, now()))
             db.execute('DELETE FROM edges WHERE src=? OR dst=?', (target, target))
             db.execute('DELETE FROM nodes WHERE key=?', (target,))
         return {'ok': True, 'key': target}
@@ -405,41 +430,81 @@ def listing(kind):
         db.close()
 
 
+USAGE = """Usage: saturn graph <command> [args]
+  status | reindex | backup
+  link <src> <relation> <dst> [label]
+  unlink <src> <relation> <dst>
+  neighbors <key> [depth] [relation]
+  backlinks <key> [relation]
+  path <from> <to> [maxDepth]
+  list [nodes|edges]
+  resolve <key-or-title>
+  forget <key>
+  --help prints this text without running any command"""
+
+ARITY = {
+    'status': (0, 0, 'status'),
+    'reindex': (0, 0, 'reindex'),
+    'backup': (0, 0, 'backup'),
+    'link': (2, 3, 'link <src> <relation> <dst> [label]'),
+    'unlink': (3, 3, 'unlink <src> <relation> <dst>'),
+    'neighbors': (1, 3, 'neighbors <key> [depth] [relation]'),
+    'neighbours': (1, 3, 'neighbours <key> [depth] [relation]'),
+    'backlinks': (1, 2, 'backlinks <key> [relation]'),
+    'path': (2, 3, 'path <from> <to> [maxDepth]'),
+    'list': (0, 1, 'list [nodes|edges]'),
+    'resolve': (1, 1, 'resolve <key-or-title>'),
+    'forget': (1, 1, 'forget <key>'),
+}
+
+
 def main(argv):
+    argv = list(argv)
+    if any(arg in ('--help', '-h') for arg in argv) or (argv and argv[0] == 'help'):
+        emit({'ok': True, 'usage': USAGE})
+        return
     command = argv[0] if argv else 'status'
     args = argv[1:]
+    spec = ARITY.get(command)
+    if spec is None:
+        emit({'ok': False, 'error': 'Unknown graph command. Run "saturn graph --help".'})
+        raise SystemExit(2)
+    low, high, signature = spec
+    if not low <= len(args) <= high or \
+            (command == 'list' and args and args[0] not in ('nodes', 'edges')):
+        emit({'ok': False,
+              'error': f'Usage: saturn graph {signature}. Run "saturn graph --help" for details.'})
+        raise SystemExit(2)
     try:
+        refreshed = refresh()
         if command == 'reindex':
-            result = refresh()
+            result = refreshed
         elif command == 'link':
-            result = link(*(args + [''] * (4 - len(args)))[:4])
+            result = link(*args)
         elif command == 'unlink':
-            result = unlink(*(args + [''] * (3 - len(args)))[:3])
+            result = unlink(*args)
         elif command in ('neighbors', 'neighbours'):
-            result = neighbours(args[0] if args else '', args[1] if len(args) > 1 else 1,
+            result = neighbours(args[0], args[1] if len(args) > 1 else 1,
                                 args[2] if len(args) > 2 else None)
         elif command == 'backlinks':
-            result = backlinks(args[0] if args else '', args[1] if len(args) > 1 else None)
+            result = backlinks(args[0], args[1] if len(args) > 1 else None)
         elif command == 'path':
-            result = path(args[0] if args else '', args[1] if len(args) > 1 else '',
-                          args[2] if len(args) > 2 else 6)
+            result = path(args[0], args[1], args[2] if len(args) > 2 else 6)
         elif command == 'status':
             result = status()
         elif command == 'backup':
             result = backup()
         elif command == 'forget':
-            result = forget(args[0] if args else '')
+            result = forget(args[0])
         elif command == 'list':
             result = listing(args[0] if args else 'nodes')
-        elif command == 'resolve':
+        else:
             db = connect()
             try:
-                key = resolve(db, args[0] if args else '')
+                key = resolve(db, args[0])
             finally:
                 db.close()
             result = {'ok': bool(key), 'key': key}
-        else:
-            result = {'ok': False, 'error': 'Unknown graph command'}
     except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
         result = {'ok': False, 'error': str(error)[:300]}
     emit(result)

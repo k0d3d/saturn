@@ -46,10 +46,12 @@ The selected card animates from its grid slot to 84% of the workspace over
 220 ms; the other cards fade out and return as a `SWITCH` rail in the remaining
 strip. Each tile shows its icon, name and a live caption (todo count, timer,
 events today, unread mail); clicking one swaps focus without returning to the
-grid. `Esc`, `0` or `×` returns to the same grid, preserving spatial memory.
-Escape is a window shortcut, so it works even while a text field owns focus: one
-press leaves a focused card, the next closes the workspace. A card's controls
-never move during hover; only the surface and its stack are animated.
+grid. `Esc` or `0` returns to the grid from a card; the header `×` closes the
+workspace. Escape is a window shortcut, so it works even while a text field owns
+focus: one press leaves a focused card, the next closes the workspace. Closing
+saves the open card, selected note or task, day and tab per screen to a local
+`ui-state.json`, so the next launch reopens that view. A card's controls never
+move during hover; only the surface and its stack are animated.
 
 Controls are text-first. Filters and view switches are tabs with an animated
 underline, task actions appear only on hover, and the Focus card is driven by a
@@ -92,6 +94,48 @@ Why a still instead of compositor blur: Saturn is a layer-shell panel, and the
 screencopy route works across the compositors Omarchy supports without editing
 Hyprland config. The trade-off is that the blurred desktop is a snapshot from
 open, not a live view. It keeps input latency predictable.
+
+## Coach
+
+Coach is a pane, not a card: it is opened when you want it and closed when you
+are done. The top bar gains a **Coach** tab beside Insights and Connections; the
+five-card grid and keys `1`–`5` are untouched. `Esc` returns to the workspace the
+same way the other panes do.
+
+Coach is watch/read-first: a compact source shelf on wide desktops, the main
+video or book in the center, and a bounded coaching panel alongside. Videos play
+in full; choosing an idea expands its explanation without interrupting playback.
+**Watch moment** explicitly seeks and resumes. Transcript timestamps also seek.
+Books expose the full text, with **Read passage** jumping to the cited section.
+
+**Library** and **Kept** use bounded tiles. **Add source** opens a compact,
+labeled form for a video link and optional focus, or a book picker. Pasting only
+edits the field; submission is explicit. Buttons have visible hit areas and
+keyboard focus, and the conversation composer supports multiple lines.
+
+The coaching panel switches between chronological **Moments** and
+**Conversation**. Expanded moments show **Why this fits you**, **Keep**, and
+**Not relevant**. Generated guidance is stored per section so Cancel and Resume
+never repeat finished work; Keep marks an idea for the Kept view. A dismissed
+idea is hidden with an **Undo** affordance, and both kept and dismissed titles
+are named in later section reviews so Coach does not re-offer what was rejected.
+Model configuration and memory have no UI here.
+
+Playback position is kept per source, along with unsent drafts (the add-source
+link, focus and question) and scroll positions for the transcript, moments,
+shelf and conversation. Reopening Coach seeks to the saved position without
+starting playback; only an explicit action plays the video.
+
+Memory has no surface yet, by design. Coach writes it, reviews it before each
+run, and the pane never shows it. When the Memory surface ships it reads the
+same store; nothing else has to change.
+
+The player is lazy-loaded for video sources and pauses when Coach is hidden or
+the user returns to Library. Playback starts only on an explicit action. Stream
+resolution has its own process, loader, error message and retry action; Qt media
+loading, buffering and stalls show a loader too. Opening sources and foreground
+coaching jobs have distinct loading indicators. Review progress lives in the
+header so it does not push the player or actions around.
 
 ## Performance budget
 
@@ -142,22 +186,69 @@ list to that tag, shows a clear control, and updates the tab counts; clicking it
 again clears the filter. Below the body, `CONNECTED` lists the selected task's
 graph neighbours (tasks and notes), each clickable.
 
+Tags arrive in two passes. Adding or renaming a task derives them instantly from
+the title's meaningful words — no syntax to learn, and the words stay in the
+title. An hourly timer asks OpenCode's DeepSeek model at configured hours to
+refine them against the existing tag vocabulary; curated tags are preserved.
+Those tags are the graph nodes, so refining them also redraws `CONNECTED`. The
+schedule and model live in `workspace.settings.llm` until a settings screen
+exists.
+
+## Events card
+
+Provider events stay as they are. OpenCode automations join them as derived
+entries with Lucide stroke icons: `repeat.svg` for a recurring `every`/`cron`
+run, `circle-dot.svg` for a one-shot `at` run, `pause.svg` for a paused job,
+and `check` / `alert-triangle` for fired / failed outcomes. Every icon has a
+text label alongside it — colour is never the only cue.
+
+The card opens on **Upcoming**, a date-grouped list spanning every merged day.
+It is newest-first throughout: future days run from the latest back to today,
+and older runs from the lookback window continue backwards under one **Earlier**
+header, so scrolling down always reveals earlier events (their outcomes stay
+visible). **Day** restores the single-day view with chevrons and **Today**. A row of source tabs
+(`All · OpenCode · Google · Local …`) carries live counts and filters the list;
+picking the active source again clears it. Fired runs dim to 55% and append
+their outcome to the OpenCode label; a failed run keeps the urgent tint and
+raises the card's attention dot for a day. Derived rows are read-only: no
+archive glyph, no calendar hand-off, and they never touch `workspace.json` or a
+synced provider.
+
 ## Notepad card
 
-The daily note is the writing surface. It has one line of day navigation, the
-editor, then the notes dated that day as small pills — no section heading and no
-list rows. Word count and the `Ctrl+Enter → task` hint share one quiet line.
+Current shared hierarchy: all workspace cards use the same subdued surface.
+Accent is reserved for selection and meaningful state, not category fills.
+Decorative stacked-card shadows are removed. Expanded navigation is a compact,
+low-contrast list with 16px icons and 13px labels. Card headings are 18px.
+Date navigation uses one relative label and small unboxed chevrons; New note
+sits beside it. The editor uses 16px body text.
 
-Expanded, the card has three views, switched by `Write` and `All notes` tabs:
+New note and Edit open inside the expanded Notepad card. The standalone Notes
+destination is removed from the header; legacy open-notes commands route into
+Notepad. The editor suppresses library headings, search and archive tabs.
 
-- **Write** — the daily editor at 40% with today's pills and the notes board below.
-- **All notes** — the board takes the whole card.
-- **Note** — clicking any pill or card opens that note full-card, with `‹ All notes` to return.
+The expanded card has one home view: **Board**. It lists every active library
+note and dated daily note, across dates. Card dates are relative — `Today`,
+`Yesterday`, `3 days ago`, then a compact calendar date. Daily notes use relative
+titles too.
 
-Cards are tinted from a fixed six-colour palette keyed by note id, with date,
-title and a five-line preview. Wiki links (`[[Title]]`) are graph syntax: the
-reading view renders them as links, while previews strip the brackets. Clicking
-a link opens the matching task or note.
+`New note` is an action, not a tab. It opens a draft in the embedded editor for
+today. Clicking any card — library or daily — opens that note in the same
+embedded editor. There are no Write/Board tabs.
+
+From an editor, `‹ Board`, the close control, and Escape all return to Board.
+Escape on Board returns to the workspace. While a note is open, small chevrons
+browse to the previous or next note/date without going back to Board. Saving
+stays in the editor; leaving saves automatically.
+
+The daily writing surface is no longer a separate mode. Daily notes are cards
+like any other, edited in the shared editor with a date field. The collapsed
+card still shows the current day's writing and its linked-note pills, with the
+word count and `Ctrl+Enter → task` hint.
+
+Wiki references (`[[Title]]`) are graph syntax. Previews strip the brackets; the
+reading view shows them as legible, clickable pills that open the matching task
+or note.
 
 ## Open design questions
 

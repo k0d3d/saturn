@@ -26,21 +26,49 @@ PanelWindow {
     readonly property string slogan: Slogans.lines[dash.sloganIndex % Slogans.lines.length]
     property bool awaitingEntry: false
     readonly property bool hovered: workspaceHover.hovered
-    readonly property bool editing: taskInput.activeFocus || dueInput.activeFocus || notes.activeFocus || minutesInput.activeFocus || eventTitle.activeFocus || eventStart.activeFocus || connectionsOpen || notesOpen
+    readonly property bool editing: taskInput.activeFocus || dueInput.activeFocus || notes.activeFocus || minutesInput.activeFocus || eventTitle.activeFocus || eventStart.activeFocus || connectionsOpen || notesOpen || notesView === "edit"
     readonly property real uiScale: compact ? 0.82 : 1
     property string taskView: "Today"
     property bool insights: false
+    property bool coachOpen: false
+    property bool coachLoaded: false
+    property var restoreCoach: ({})
+    // Set by showPulse() just before opening; wins over the saved state once.
+    property string requestedView: ""
+    // Kept live by the pane so saveState() never has to reach into it.
+    readonly property var coachState: coachLoader.item && coachLoader.item.savedState
+        ? coachLoader.item.savedState : ({section: "library", source: "", advice: "", url: "", focus: "",
+            question: "", transcript: -1, moments: -1, shelfY: 0, conversationY: 0, positions: ({})})
+    onCoachOpenChanged: {
+        store.coach.active = coachOpen && visible;
+        if (coachOpen) { coachLoaded = true; connectionsOpen = false; insights = false; notesOpen = false; focusedCard = ""; }
+        else saveState();
+    }
+    Connections {
+        target: dash
+        function onVisibleChanged() { dash.store.coach.active = dash.coachOpen && dash.visible; }
+    }
     property bool notesOpen: false
     property bool notesLoaded: false
-    onNotesOpenChanged: if (notesOpen) { connectionsOpen=false; insights=false; notesLoaded=true; }
+    onNotesOpenChanged: if (notesOpen) {
+        connectionsOpen = false; insights = false; coachOpen = false;
+        focusedCard = "notes";
+        if (store.notesSelection) viewNote(store.notesSelection);
+        else showNotes("board");
+        notesOpen = false;
+    }
     property bool connectionsOpen: false
     property bool connectionsLoaded: false
-    onConnectionsOpenChanged: if (connectionsOpen) { notesOpen=false; insights=false; connectionsLoaded=true; }
+    onConnectionsOpenChanged: if (connectionsOpen) { notesOpen=false; insights=false; coachOpen=false; connectionsLoaded=true; }
     property bool mailLoaded: false
-    onInsightsChanged: if (insights) { notesOpen=false; connectionsOpen=false; }
+    onInsightsChanged: if (insights) { notesOpen=false; connectionsOpen=false; coachOpen=false; }
     // Empty means the five-card grid. A role means that card has expanded to
     // the full workspace; no separate collapsed window exists.
     property string focusedCard: ""
+    // Panel navigation survives closing and reopening. Guards keep the normal
+    // view handlers from resetting a restored card on the way in.
+    property bool restoringState: false
+    property bool stateRestored: false
     readonly property var switchRoles: ["tasks", "notes", "focus", "events", "mail"].filter(function(role) { return role !== dash.focusedCard; })
     function cardColor(role) {
         if (role === "tasks") return theme.tasks;
@@ -76,12 +104,45 @@ PanelWindow {
         if (openedWorkspace === -1) { openedWorkspace = activeWorkspaceId; return; }
         if (activeWorkspaceId !== -1 && activeWorkspaceId !== openedWorkspace) dash.close();
     }
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event.name === "workspacev2" || event.name === "focusedmonv2")
+                workspaceCheck.restart();
+        }
+    }
+    Timer {
+        id: workspaceCheck
+        interval: 100
+        onTriggered: {
+            var monitor = Hyprland.monitorFor(dash.screen);
+            var current = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1;
+            if (dash.visible && dash.openedWorkspace !== -1 && current !== -1 && current !== dash.openedWorkspace)
+                dash.close();
+        }
+    }
     readonly property int taskAttention: Visual.attention(dash.store.tasks, dash.store.today, 0).level
+    readonly property int eventAttention: Visual.automationAttention(dash.store.automationRows, dash.store.now).level
     readonly property var dayNotes: {
         store.revision;
         return store.notesForDay(store.noteDay);
     }
     property string calendarDate: store.calendarToday
+    property string eventView: "upcoming"
+    property string eventSourceFilter: "all"
+    readonly property var eventRows: Logic.eventRows(dash.store.agendaDays, dash.eventView, dash.calendarDate, dash.store.now)
+    readonly property var eventCounts: Logic.eventCounts(dash.eventRows)
+    readonly property var visibleEvents: Logic.filterEvents(dash.eventRows, dash.eventSourceFilter)
+    readonly property var eventSourceTabs: {
+        var counts = dash.eventCounts;
+        var labels = {opencode: "OpenCode", google: "Google", local: "Local", caldav: "CalDAV", omacal: "Calendar", other: "Other"};
+        var tabs = [{key: "all", label: "All", count: counts.all || 0}];
+        for (var key in counts) {
+            if (key !== "all" && counts[key] > 0)
+                tabs.push({key: key, label: labels[key] || key, count: counts[key]});
+        }
+        return tabs;
+    }
     readonly property int calendarIndex: store.agendaDays.findIndex(d => d.date === dash.calendarDate)
     readonly property var calendarDay: store.agendaDays[Math.max(0, calendarIndex)] || null
     readonly property var baseRows: Logic.tasksInView(dash.store.tasks, dash.taskView, dash.store.today)
@@ -89,6 +150,47 @@ PanelWindow {
     readonly property var tagCloud: Logic.tagCloud(dash.store.tasks)
     readonly property var taskRows: Logic.withTag(dash.baseRows, dash.taskTag)
     readonly property var taskGroups: Logic.taskGroups(dash.taskRows, dash.store.today)
+    // Inline expansion: a click reveals the task body inside the row. Only in
+    // the grid view; the expanded card's detail pane already shows the body.
+    property string expandedTaskId: ""
+    function toggleTaskExpand(id) {
+        var key = String(id || "");
+        if (!key) return;
+        dash.expandedTaskId = dash.expandedTaskId === key ? "" : key;
+    }
+    // Checking a task removes it from views like Today, which rebuilds the
+    // model and resets the list to the top. Anchor the rows at the top of the
+    // viewport so the person stays where they were working; if the row they
+    // just checked is the anchor, the next visible row takes over.
+    property var taskScrollAnchors: []
+    function captureTaskScroll() {
+        dash.taskScrollAnchors = [];
+        if (!taskList.visible || taskList.contentY <= 0) return;
+        var top = taskList.contentY;
+        for (var i = 0; i < dash.taskItems.length && dash.taskScrollAnchors.length < 3; i++) {
+            var item = dash.taskItems[i];
+            if (!item || item.group) continue;
+            var row = taskList.itemAtIndex(i);
+            if (!row || row.y + row.height <= top) continue;
+            dash.taskScrollAnchors.push({ id: item.task.id, offset: top - row.y });
+        }
+    }
+    function restoreTaskScroll() {
+        var anchors = dash.taskScrollAnchors;
+        dash.taskScrollAnchors = [];
+        for (var a = 0; a < anchors.length; a++) {
+            var index = -1;
+            for (var i = 0; i < dash.taskItems.length; i++) {
+                var item = dash.taskItems[i];
+                if (item && !item.group && item.task.id === anchors[a].id) { index = i; break; }
+            }
+            if (index < 0) continue;
+            taskList.positionViewAtIndex(index, ListView.Beginning);
+            var offset = anchors[a].offset;
+            Qt.callLater(function() { taskList.contentY = Math.max(0, taskList.contentY + offset); });
+            return;
+        }
+    }
     // One flat model: a date header, then the tasks created that day. Keeping
     // headers in the model avoids ListView section quirks with this delegate.
     readonly property var taskItems: {
@@ -104,6 +206,7 @@ PanelWindow {
     property string editingTaskId: ""
     property string dueTaskId: ""
     property string taskDraft: ""
+    property string taskBodyDraft: ""
     property string dueDraft: ""
     property var graphRelated: []
     readonly property var noteTints: [
@@ -114,11 +217,9 @@ PanelWindow {
         Qt.rgba(0.88, 0.42, 0.46, 1),
         Qt.rgba(0.50, 0.82, 0.90, 1)
     ]
-    readonly property var boardNotes: {
+    readonly property var allNotes: {
         dash.store.revision;
-        return (dash.store.workspace.notesV2 || []).filter(function(note) { return !note.archived; }).sort(function(a, b) {
-            return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0);
-        });
+        return dash.store.searchNotes("", 100).filter(function(note) { return !note.archived; });
     }
     function noteTint(id) {
         var text = String(id || ""), hash = 0;
@@ -127,18 +228,6 @@ PanelWindow {
     }
     function noteDate(note) {
         return note && note.date ? Qt.formatDate(new Date(note.date + "T12:00:00"), "d MMM") : "Undated";
-    }
-    // Wiki links are graph syntax. The reading view renders them as links;
-    // previews strip the brackets because they are just noise there.
-    function noteHtml(body) {
-        var text = String(body || "");
-        if (!text.trim()) return "No text yet.";
-        text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        text = text.replace(/\[\[([^\[\]]{1,200})\]\]/g, function(match, title) {
-            return "<a href=\"" + title.replace(/"/g, "&quot;") + "\">" + title + "</a>";
-        });
-        text = text.replace(/^##\s+(.+)$/gm, "<b>$1</b>");
-        return text.replace(/\n/g, "<br>");
     }
     function openWikiLink(title) {
         var task = (dash.store.tasks || []).find(function(item) { return item.title === title; });
@@ -149,17 +238,16 @@ PanelWindow {
         }
         var note = (dash.store.workspace.notesV2 || []).find(function(item) { return item.title === title; });
         if (note) {
-            dash.openNoteId = note.id;
-            dash.notesView = "note";
+            dash.viewNote(note.id);
         }
     }
-    // Notepad views: write (editor + notes strip), board (full-card grid),
+    // Notepad views: write (daily editor + dated notes), board (full-card grid),
     // note (one note full-card). The top-level Notes surface has its own editor.
     property string notesView: "write"
     property string openNoteId: ""
     readonly property var openNote: {
         dash.store.revision;
-        return (dash.store.workspace.notesV2 || []).find(function(note) { return note.id === dash.openNoteId; }) || null;
+        return dash.allNotes.find(function(note) { return note.id === dash.openNoteId; }) || null;
     }
     function showNotes(view) {
         dash.notesView = view;
@@ -167,8 +255,49 @@ PanelWindow {
     }
     function viewNote(id) {
         if (!id) return;
+        dash.focusedCard = "notes";
         dash.openNoteId = id;
-        dash.notesView = "note";
+        dash.notesLoaded = true;
+        dash.notesView = "edit";
+        Qt.callLater(function() {
+            var pane = notesLoader.item as NotesPane;
+            if (pane) pane.select(dash.openNote);
+        });
+    }
+    function returnToBoard() {
+        if (dash.notesView === "edit") {
+            var pane = notesLoader.item as NotesPane;
+            if (pane) pane.save(true);
+        }
+        dash.showNotes("board");
+    }
+    function browseNote(offset) {
+        var index = dash.allNotes.findIndex(function(note) { return note.id === dash.openNoteId; });
+        var target = dash.allNotes[index + offset];
+        if (!target) return;
+        if (dash.notesView === "edit") {
+            var pane = notesLoader.item as NotesPane;
+            if (pane) pane.save(true);
+        }
+        dash.viewNote(target.id);
+    }
+    readonly property int openNoteIndex: dash.allNotes.findIndex(function(note) { return note.id === dash.openNoteId; })
+    property string pendingNoteDay: ""
+    function createNoteForDay(day) {
+        if (dash.notesView === "edit") {
+            var current = notesLoader.item as NotesPane;
+            if (current) current.save(true);
+        }
+        dash.openNoteId = "";
+        dash.pendingNoteDay = day;
+        dash.notesLoaded = true;
+        dash.focusedCard = "notes";
+        dash.notesView = "edit";
+        var pane = notesLoader.item as NotesPane;
+        if (pane) {
+            pane.createForDay(day);
+            dash.pendingNoteDay = "";
+        }
     }
     readonly property string graphScript: Qt.resolvedUrl("scripts/saturn_graph.py").toString().replace("file://", "")
     property Process graphQuery: Process {
@@ -236,11 +365,16 @@ PanelWindow {
         if (!dash.selectedTaskId) return;
         graphQuery.exec(["python3", dash.graphScript, "neighbors", "task:" + dash.selectedTaskId, "1"]);
     }
-    function editTask(task) {
+    function editTask(task, focusDetail) {
         if (!task) return;
         dash.selectedTaskId = task.id;
         dash.editingTaskId = task.id;
         dash.taskDraft = task.title || "";
+        dash.taskBodyDraft = task.body || "";
+        if (focusDetail) Qt.callLater(function() {
+            detailTitleField.forceActiveFocus();
+            detailTitleField.selectAll();
+        });
     }
     function editDue(task) {
         if (!task) return;
@@ -250,8 +384,15 @@ PanelWindow {
     }
     function commitTask() {
         if (!dash.editingTaskId) return;
-        dash.store.renameTask(dash.editingTaskId, dash.taskDraft);
+        var id = dash.editingTaskId;
+        if (dash.taskDraft.trim()) dash.store.renameTask(id, dash.taskDraft);
+        dash.store.setTaskBody(id, dash.taskBodyDraft);
         dash.editingTaskId = "";
+    }
+    function cancelTaskEdit() {
+        dash.editingTaskId = "";
+        dash.taskDraft = "";
+        dash.taskBodyDraft = "";
     }
     function commitDue() {
         if (!dash.dueTaskId) return;
@@ -265,18 +406,27 @@ PanelWindow {
     // Escape has to work even when a text field owns focus, so it also exists as
     // a window shortcut instead of only on the page's key handler.
     function handleEscape() {
-        if (dash.editingTaskId) { dash.editingTaskId = ""; return; }
+        if (dash.coachOpen) {
+            if (coachLoader.item && coachLoader.item.goBack()) return;
+            dash.coachOpen = false;
+            return;
+        }
+        if (dash.editingTaskId) { dash.cancelTaskEdit(); return; }
         if (dash.dueTaskId) { dash.dueTaskId = ""; return; }
+        if (dash.focusedCard === "notes" && dash.notesView !== "board") { dash.returnToBoard(); return; }
         if (dash.focusedCard) { dash.focusedCard = ""; return; }
         dash.close();
     }
     onTaskViewChanged: {
+        if (dash.restoringState) return;
         if (taskView === "Tags") selectedTaskId = "";
         else Qt.callLater(selectFirstTask);
     }
     onSelectedTaskIdChanged: dash.refreshGraph()
     onFocusedCardChanged: {
         if (focusedCard === "mail") mailLoaded = true;
+        if (dash.restoringState) return;
+        if (focusedCard === "notes") notesView = "board";
         if (focusedCard !== "notes") { notesView = "write"; openNoteId = ""; }
         if (focusedCard === "tasks") {
             if (taskView !== "Tags" && !selectedTaskId) selectFirstTask();
@@ -306,11 +456,18 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: compact ? "saturn-workspace" : "saturn-dashboard"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: visible ? (compact ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive) : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     color: "transparent"
     onVisibleChanged: {
-        if (!visible) { frostReady = false; frostLoader.active = false; focusedCard = ""; editingTaskId = ""; dueTaskId = ""; return; }
+        if (!visible) {
+            dash.saveState();
+            frostReady = false; frostLoader.active = false;
+            focusedCard = ""; editingTaskId = ""; dueTaskId = "";
+            stateRestored = false;
+            return;
+        }
         openedWorkspace = activeWorkspaceId;
+        dash.restoreState();
         awaitingEntry = compact; page.forceActiveFocus(); store.mail.refreshIfStale();
         if(store.calendarSource === "google") store.googleCalendar.refreshIfStale();
         if (compact && !pinned) leaveTimer.restart();
@@ -347,7 +504,83 @@ PanelWindow {
         radius: 0
         Behavior on color { ColorAnimation { duration: Style.duration(160) } }
     }
-    function close() { store.flush(); dismissed(); }
+    function saveState() {
+        if (!dash.store || !dash.store.storagePrepared) return;
+        dash.store.saveUiState(dash.screen.name, {
+            focusedCard: dash.focusedCard,
+            notesView: dash.notesView,
+            openNoteId: dash.openNoteId,
+            taskView: dash.taskView,
+            selectedTaskId: dash.selectedTaskId,
+            taskTag: dash.taskTag,
+            calendarDate: dash.calendarDate,
+            eventView: dash.eventView,
+            eventSourceFilter: dash.eventSourceFilter,
+            noteDay: dash.store.noteDay,
+            insights: dash.insights,
+            connectionsOpen: dash.connectionsOpen,
+            frosted: dash.frosted,
+            coachOpen: dash.coachOpen,
+            coachSection: dash.coachState.section,
+            coachSource: dash.coachState.source,
+            coachAdvice: dash.coachState.advice,
+            coachUrl: dash.coachState.url,
+            coachFocus: dash.coachState.focus,
+            coachQuestion: dash.coachState.question,
+            coachTranscript: dash.coachState.transcript,
+            coachMoments: dash.coachState.moments,
+            coachShelfY: dash.coachState.shelfY,
+            coachConversationY: dash.coachState.conversationY,
+            coachPositions: dash.coachState.positions
+        });
+    }
+    function restoreState() {
+        if (dash.stateRestored || !dash.store || !dash.store.storagePrepared) return;
+        var saved = dash.store.uiStateFor(dash.screen.name);
+        if (!saved || Object.keys(saved).length === 0) return;
+        dash.restoringState = true;
+        // An explicit request (IPC, command window) outranks the saved pane.
+        var requested = dash.requestedView;
+        dash.requestedView = "";
+        dash.coachOpen = requested ? requested === "coach" : !!saved.coachOpen;
+        if (dash.coachOpen) { dash.coachLoaded = true; dash.store.coach.active = true; }
+        if (saved.coachSource) dash.store.coach.selectSource(saved.coachSource);
+        // The pane restores its own section and advice from these.
+        dash.restoreCoach = {
+            section: saved.coachSection || "library", advice: saved.coachAdvice || "",
+            url: saved.coachUrl || "", focus: saved.coachFocus || "", question: saved.coachQuestion || "",
+            transcript: saved.coachTranscript, moments: saved.coachMoments,
+            shelfY: saved.coachShelfY || 0, conversationY: saved.coachConversationY || 0,
+            positions: saved.coachPositions || ({})
+        };
+        if (coachLoader.item) { coachLoader.item.restore(dash.restoreCoach); dash.restoreCoach = ({}); }
+        dash.connectionsOpen = requested ? requested === "connections" : !!saved.connectionsOpen;
+        dash.insights = requested ? requested === "insights" : !!saved.insights;
+        if (requested && requested !== "coach") dash.coachOpen = false;
+        dash.taskView = saved.taskView || "Today";
+        dash.selectedTaskId = saved.selectedTaskId || "";
+        dash.taskTag = saved.taskTag || "";
+        dash.calendarDate = saved.calendarDate || dash.store.calendarToday;
+        dash.eventView = saved.eventView === "day" ? "day" : "upcoming";
+        dash.eventSourceFilter = saved.eventSourceFilter || "all";
+        // A stale saved day hid fresh events; snap back to today when it exists.
+        if (dash.calendarDate < dash.store.calendarToday
+                && dash.store.agendaDays.some(d => d.date === dash.store.calendarToday))
+            dash.calendarDate = dash.store.calendarToday;
+        dash.store.noteDay = saved.noteDay || dash.store.today;
+        dash.frosted = saved.frosted !== false;
+        dash.focusedCard = saved.focusedCard || "";
+        if (dash.focusedCard === "notes" && saved.notesView === "edit" && saved.openNoteId) {
+            dash.viewNote(saved.openNoteId);
+        } else {
+            dash.notesView = saved.notesView === "write" ? "write" : "board";
+            dash.openNoteId = "";
+        }
+        dash.restoringState = false;
+        dash.stateRestored = true;
+        if (dash.focusedCard === "tasks" && !dash.selectedTaskId) Qt.callLater(selectFirstTask);
+    }
+    function close() { dash.saveState(); store.flush(); dismissed(); }
     function moveDay(offset) {
         var index = Math.max(0, calendarIndex) + offset;
         if (index >= 0 && index < store.agendaDays.length) calendarDate = store.agendaDays[index].date;
@@ -355,6 +588,7 @@ PanelWindow {
     function eventClock(ms) { return store.calendarClocks[String(ms)] || Qt.formatTime(new Date(ms), "h:mm AP"); }
     Connections {
         target: dash.store
+        function onUiStateChanged() { if (dash.visible && !dash.stateRestored) dash.restoreState(); }
         function onAgendaDaysChanged() { if(dash.store.agendaDays.length && !dash.store.agendaDays.some(d=>d.date === dash.calendarDate)) dash.calendarDate=dash.store.agendaDays[0].date; }
         function onTaskAdded(title) { if (taskInput.text.trim() === title) { taskInput.text = ""; dueInput.text = ""; } }
     }
@@ -393,21 +627,6 @@ PanelWindow {
         Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
         Behavior on height { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
 
-        Repeater {
-            model: 3
-            Rectangle {
-                required property int index
-                visible: index < card.volume
-                z: -1 - index
-                x: (index + 1) * 5 + card.stackLift
-                y: (index + 1) * 5 + card.stackLift
-                width: card.width; height: card.height; radius: 6
-                color: card.color
-                opacity: index === 0 ? 0.5 : index === 1 ? 0.3 : 0.16
-                Behavior on x { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-                Behavior on y { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-            }
-        }
         Rectangle {
             id: surface
             anchors.fill: parent; radius: 6; color: card.color
@@ -432,7 +651,10 @@ PanelWindow {
             hoverEnabled: true; focusPolicy: Qt.NoFocus
             opacity: card.hovered || card.focused ? 1 : 0.32
             Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
-            onClicked: dash.focusedCard = card.focused ? "" : card.role
+            onClicked: {
+                if (card.role === "notes" && card.focused && dash.notesView !== "board") dash.returnToBoard();
+                else dash.focusedCard = card.focused ? "" : card.role;
+            }
             Accessible.name: card.focused ? "Return to workspace" : "Expand " + card.role
             ToolTip.visible: hovered; ToolTip.text: card.focused ? "Back to workspace (Esc)" : "Expand"
             contentItem: Label {
@@ -449,7 +671,7 @@ PanelWindow {
         property string icon: ""
         spacing: 9
         Icon { name: heading.icon; size: 18; tint: theme.alpha(theme.text, 0.72) }
-        Label { text: heading.text; font.pixelSize: 22; font.weight: Font.DemiBold }
+        Label { text: heading.text; font.pixelSize: 18; font.weight: Font.DemiBold }
         Item { Layout.fillWidth: true }
     }
     // Text-first controls. No filled button chrome unless the surface itself is
@@ -472,6 +694,63 @@ PanelWindow {
             font.weight: tab.selected ? Font.DemiBold : Font.Normal
             color: tab.selected ? theme.text : tab.hovered ? theme.text : theme.muted
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+        }
+    }
+    component NoteTab: AbstractButton {
+        id: noteTab
+        property string iconName: ""
+        property bool selected: false
+        implicitHeight: 36
+        implicitWidth: tabContent.implicitWidth + 18
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        background: Item {
+            Rectangle {
+                anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width - 12; height: 2
+                color: noteTab.selected ? theme.accent : "transparent"
+            }
+        }
+        contentItem: RowLayout {
+            id: tabContent
+            spacing: 7
+            Icon { name: noteTab.iconName; size: 14; tint: noteTab.selected ? theme.text : theme.alpha(theme.text, 0.66) }
+            Label {
+                text: noteTab.text; font.pixelSize: 13
+                font.weight: noteTab.selected ? Font.DemiBold : Font.Normal
+                color: noteTab.selected || noteTab.hovered ? theme.text : theme.alpha(theme.text, 0.68)
+            }
+        }
+    }
+    component DayArrow: AbstractButton {
+        id: dayArrow
+        property string iconName: ""
+        implicitWidth: 34; implicitHeight: 34
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        opacity: enabled ? 1 : 0.3
+        background: Rectangle { radius: 4; color: dayArrow.hovered ? theme.alpha(theme.text, 0.07) : "transparent" }
+        contentItem: Item {
+            Icon { name: dayArrow.iconName; size: 14; tint: theme.text; anchors.centerIn: parent }
+        }
+    }
+    component NewNoteButton: AbstractButton {
+        id: newNoteButton
+        text: "New note"
+        implicitHeight: 36
+        implicitWidth: newNoteContent.implicitWidth + 20
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        background: Rectangle {
+            radius: 5
+            color: newNoteButton.hovered ? theme.alpha(theme.text, 0.07) : "transparent"
+            Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+        }
+        contentItem: RowLayout {
+            id: newNoteContent
+            spacing: 7
+            Icon { name: "plus"; size: 15; tint: theme.text }
+            Label { text: newNoteButton.text; font.pixelSize: 13; font.weight: Font.DemiBold; color: theme.text }
         }
     }
     component Glyph: AbstractButton {
@@ -541,12 +820,7 @@ PanelWindow {
         implicitHeight: 30
         Rectangle {
             anchors.fill: parent; radius: 4
-            color: action.hovered ? theme.alpha(theme.text, 0.06) : "transparent"
-            Behavior on color { ColorAnimation { duration: Style.duration(120) } }
-        }
-        Rectangle {
-            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-            height: 2; color: action.hovered ? theme.alpha(theme.accent, 0.6) : "transparent"
+            color: action.hovered ? theme.hover : "transparent"
             Behavior on color { ColorAnimation { duration: Style.duration(120) } }
         }
         Row {
@@ -659,7 +933,11 @@ PanelWindow {
             spacing: 25
             RowLayout {
                 Layout.fillWidth: true
-                Image { Layout.preferredWidth: 46; Layout.preferredHeight: 46; source: Qt.resolvedUrl("assets/saturn.png"); fillMode: Image.PreserveAspectFit; sourceSize.width: 92; sourceSize.height: 92; mipmap: true }
+                SaturnMark {
+                    Layout.preferredWidth: 46; Layout.preferredHeight: 46
+                    size: 46
+                    active: dash.store.focusState && dash.store.focusState.running
+                }
                 ColumnLayout {
                     spacing: 3
                     Label { text: "Saturn"; color: theme.text; font.pixelSize: 27; font.weight: Font.DemiBold }
@@ -677,8 +955,8 @@ PanelWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Tab { text: "Workspace"; selected: !dash.insights && !dash.connectionsOpen && !dash.notesOpen; onClicked: { dash.focusedCard = ""; dash.notesOpen = false; dash.insights = false; dash.connectionsOpen = false; } }
-                Tab { text: "Notes"; selected: dash.notesOpen; onClicked: { dash.focusedCard = ""; store.notesSelection = ""; dash.notesOpen = true; } }
+                Tab { text: "Workspace"; selected: !dash.insights && !dash.connectionsOpen && !dash.notesOpen && !dash.coachOpen; onClicked: { dash.focusedCard = ""; dash.notesOpen = false; dash.insights = false; dash.connectionsOpen = false; dash.coachOpen = false; } }
+                Tab { text: "Coach"; selected: dash.coachOpen; onClicked: dash.coachOpen = true }
                 Tab { text: "Insights"; selected: dash.insights; onClicked: { dash.focusedCard = ""; dash.insights = true; dash.connectionsOpen = false; } }
                 Tab { text: "Connections"; selected: dash.connectionsOpen; onClicked: { dash.focusedCard = ""; dash.connectionsOpen = true; dash.insights = false; } }
                 Tab { text: dash.frosted ? "Frost" : "Frost off"; selected: dash.frosted; onClicked: dash.frosted = !dash.frosted; ToolTip.visible: hovered; ToolTip.text: "Blur the desktop behind the workspace" }
@@ -686,7 +964,7 @@ PanelWindow {
             }
             Item {
                 id: workspaceGrid
-                visible: !dash.insights && !dash.connectionsOpen && !dash.notesOpen
+                visible: !dash.insights && !dash.connectionsOpen && !dash.notesOpen && !dash.coachOpen
                 onVisibleChanged: if (visible) { opacity = 0; workspaceReveal.start(); }
                 Layout.fillWidth: true; Layout.fillHeight: true
                 readonly property var slots: Visual.grid(width, height)
@@ -712,33 +990,27 @@ PanelWindow {
                         anchors.fill: parent
                         anchors.topMargin: 10; anchors.bottomMargin: 10
                         spacing: 8
-                        Label {
-                            text: "SWITCH"
-                            font.pixelSize: 10; font.letterSpacing: 1.4; font.weight: Font.DemiBold
-                            color: theme.alpha(theme.text, 0.45)
-                            Layout.leftMargin: 2; Layout.bottomMargin: 2
-                        }
                         Repeater {
                             model: dash.switchRoles
                             Rectangle {
                                 id: mini
                                 required property string modelData
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 90
+                                Layout.preferredHeight: 58
                                 radius: 6
-                                color: dash.cardColor(mini.modelData)
-                                border.width: 1
-                                border.color: miniHover.hovered ? theme.alpha(theme.text, 0.22) : theme.alpha(theme.text, 0.08)
+                                color: theme.alpha(theme.text, miniHover.hovered ? 0.07 : 0.02)
+                                border.width: 0
                                 Behavior on border.color { ColorAnimation { duration: Style.duration(120) } }
                                 RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 14
-                                    spacing: 12
-                                    Icon { name: dash.roleIcon(mini.modelData); size: 20; tint: theme.alpha(theme.text, 0.8) }
+                                    id: miniContent
+                                    anchors.centerIn: parent
+                                    width: parent.width - 32
+                                    spacing: 10
+                                    Icon { name: dash.roleIcon(mini.modelData); size: 16; tint: theme.alpha(theme.text, 0.55); Layout.alignment: Qt.AlignVCenter }
                                     ColumnLayout {
                                         Layout.fillWidth: true; spacing: 2
-                                        Label { text: dash.roleLabel(mini.modelData); font.pixelSize: 14; font.weight: Font.DemiBold }
-                                        Label { text: dash.roleCaption(mini.modelData); font.pixelSize: 11; color: theme.alpha(theme.text, 0.6) }
+                                        Label { Layout.fillWidth: true; text: dash.roleLabel(mini.modelData); font.pixelSize: 13; color: theme.alpha(theme.text, miniHover.hovered ? 1 : 0.7); elide: Text.ElideRight }
+                                        Label { Layout.fillWidth: true; text: dash.roleCaption(mini.modelData); font.pixelSize: 10; color: theme.alpha(theme.text, 0.4); elide: Text.ElideRight }
                                     }
                                 }
                                 HoverHandler { id: miniHover }
@@ -831,6 +1103,7 @@ PanelWindow {
                                 visible: dash.taskView !== "Tags"
                                 clip: true; spacing: 4; topMargin: 2; bottomMargin: 2
                                 model: dash.taskItems
+                                onModelChanged: Qt.callLater(dash.restoreTaskScroll)
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded; width: 4
                                     background: null
@@ -843,8 +1116,9 @@ PanelWindow {
                                     property var task: modelData.task || ({})
                                     property bool hovered: !isHeader && taskHover.hovered
                                     property bool selected: !!task.id && dash.selectedTaskId === task.id
+                                    property bool expanded: !!task.id && dash.expandedTaskId === task.id
                                     width: ListView.view.width
-                                    height: isHeader ? 36 : 46
+                                    height: isHeader ? 36 : (expanded ? taskColumn.implicitHeight + 12 : 46)
                                     HoverHandler { id: taskHover; enabled: !taskRow.isHeader }
                                     Item {
                                         visible: taskRow.isHeader
@@ -878,16 +1152,25 @@ PanelWindow {
                                     MouseArea {
                                         anchors.fill: parent; acceptedButtons: Qt.LeftButton
                                         enabled: !taskRow.isHeader
-                                        onClicked: dash.selectedTaskId = taskRow.task.id
+                                        onClicked: {
+                                            dash.selectedTaskId = taskRow.task.id;
+                                            if (dash.focusedCard !== "tasks") dash.toggleTaskExpand(taskRow.task.id);
+                                        }
                                     }
-                                    RowLayout {
+                                    ColumnLayout {
+                                        id: taskColumn
                                         visible: !taskRow.isHeader
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 12; anchors.rightMargin: 6
-                                        spacing: 10
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        spacing: 0
+                                        RowLayout {
+                                            Layout.fillWidth: true; Layout.preferredHeight: taskRow.expanded ? -1 : 46
+                                            Layout.leftMargin: 12; Layout.rightMargin: 6
+                                            Layout.topMargin: taskRow.expanded ? 8 : 0
+                                            spacing: 10
                                         Item {
                                             id: taskCheck
                                             Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
                                             Rectangle {
                                                 anchors.centerIn: parent; width: 17; height: 17; radius: 9
                                                 color: taskRow.task.done ? theme.accent : "transparent"
@@ -903,7 +1186,11 @@ PanelWindow {
                                             }
                                             MouseArea {
                                                 anchors.fill: parent
-                                                onClicked: { dash.store.toggleTask(taskRow.task.id); taskCheckBounce.start(); }
+                                                onClicked: {
+                                                    dash.captureTaskScroll();
+                                                    dash.store.toggleTask(taskRow.task.id);
+                                                    taskCheckBounce.start();
+                                                }
                                             }
                                             Accessible.name: taskRow.task.done ? "Reopen task" : "Complete task"
                                             NumberAnimation {
@@ -925,13 +1212,18 @@ PanelWindow {
                                         Label {
                                             visible: dash.editingTaskId !== taskRow.task.id
                                             Layout.fillWidth: true; text: taskRow.task.title || ""
-                                            maximumLineCount: 1; elide: Text.ElideRight
+                                            maximumLineCount: taskRow.expanded ? 0 : 1
+                                            elide: taskRow.expanded ? Text.ElideNone : Text.ElideRight
+                                            wrapMode: taskRow.expanded ? Text.Wrap : Text.NoWrap
                                             font.pixelSize: 14
                                             color: taskRow.task.done ? theme.muted : theme.text
                                             font.strikeout: !!taskRow.task.done
                                             MouseArea {
                                                 anchors.fill: parent; hoverEnabled: true
-                                                onClicked: dash.selectedTaskId = taskRow.task.id
+                                                onClicked: {
+                                                    dash.selectedTaskId = taskRow.task.id;
+                                                    if (dash.focusedCard !== "tasks") dash.toggleTaskExpand(taskRow.task.id);
+                                                }
                                                 onDoubleClicked: {
                                                     dash.editTask(taskRow.task);
                                                     Qt.callLater(function() { taskTitleField.forceActiveFocus(); taskTitleField.selectAll(); });
@@ -957,6 +1249,8 @@ PanelWindow {
                                         }
                                         Label {
                                             Layout.preferredWidth: 76
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
+                                            Layout.topMargin: taskRow.expanded ? 3 : 0
                                             horizontalAlignment: Text.AlignRight
                                             visible: dash.dueTaskId !== taskRow.task.id
                                             text: Dates.dueLabel(taskRow.task.due, dash.store.today)
@@ -973,9 +1267,18 @@ PanelWindow {
                                             }
                                         }
                                         RowLayout {
-                                            Layout.preferredWidth: 56; Layout.alignment: Qt.AlignVCenter
-                                            spacing: 0; opacity: taskRow.hovered ? 1 : 0
+                                            Layout.preferredWidth: 84
+                                            Layout.alignment: taskRow.expanded ? Qt.AlignTop : Qt.AlignVCenter
+                                            spacing: 0; opacity: taskRow.hovered || taskRow.expanded ? 1 : 0
                                             Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+                                            IconButton {
+                                                objectName: "task-expand"
+                                                iconName: taskRow.expanded ? "chevron-down" : "chevron-right"
+                                                iconSize: 14
+                                                label: taskRow.expanded ? "Collapse task" : "Expand task"
+                                                onClicked: dash.toggleTaskExpand(taskRow.task.id)
+                                                ToolTip.visible: hovered; ToolTip.text: taskRow.expanded ? "Collapse" : "Expand"
+                                            }
                                             IconButton {
                                                 iconName: "play"; iconSize: 14
                                                 label: "Focus on task"
@@ -987,11 +1290,32 @@ PanelWindow {
                                                 iconSize: 14
                                                 label: dash.taskView === "Archive" ? "Restore task" : "Archive task"
                                                 onClicked: {
+                                                    dash.captureTaskScroll();
                                                     if (dash.taskView === "Archive") dash.store.restoreTask(taskRow.task.id);
                                                     else { dash.store.archiveTask(taskRow.task.id); Qt.callLater(dash.selectFirstTask); }
                                                 }
                                                 ToolTip.visible: hovered; ToolTip.text: dash.taskView === "Archive" ? "Restore" : "Archive"
                                             }
+                                        }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 48; Layout.rightMargin: 16
+                                            Layout.topMargin: 6; Layout.bottomMargin: 14
+                                            visible: taskRow.expanded && !!taskRow.task.body
+                                            text: taskRow.task.body || ""
+                                            color: theme.alpha(theme.text, 0.72)
+                                            font.pixelSize: 13; lineHeight: 1.5; wrapMode: Text.Wrap
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 48; Layout.rightMargin: 16
+                                            Layout.topMargin: 6; Layout.bottomMargin: 14
+                                            visible: taskRow.expanded && !taskRow.task.body
+                                            text: "Added " + (taskRow.task.createdAt ? Qt.formatDate(new Date(taskRow.task.createdAt), "d MMM") : "")
+                                                  + (taskRow.task.tags && taskRow.task.tags.length ? " · " + taskRow.task.tags.slice(0, 4).map(function(t) { return "#" + t; }).join("  ") : "")
+                                            color: theme.alpha(theme.text, 0.5)
+                                            font.pixelSize: 12; elide: Text.ElideRight
                                         }
                                     }
                                 }
@@ -1085,8 +1409,24 @@ PanelWindow {
                         anchors.top: parent.top; anchors.bottom: parent.bottom
                         ColumnLayout {
                             anchors.fill: parent; anchors.margins: 32; spacing: 0
+                            TextField {
+                                id: detailTitleField
+                                Layout.fillWidth: true; Layout.maximumWidth: 760
+                                visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                text: dash.taskDraft
+                                onTextChanged: if (visible) dash.taskDraft = text
+                                onAccepted: dash.commitTask()
+                                Keys.onEscapePressed: dash.cancelTaskEdit()
+                                placeholderText: "Task title"
+                                placeholderTextColor: theme.alpha(theme.text, 0.35)
+                                color: theme.text; font.family: theme.font
+                                font.pixelSize: 24; font.weight: Font.Medium
+                                padding: 2; background: null
+                                selectionColor: theme.accent; selectedTextColor: theme.background
+                            }
                             Label {
                                 Layout.fillWidth: true; Layout.maximumWidth: 760
+                                visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
                                 text: dash.selectedTask ? dash.selectedTask.title : dash.taskView === "Tags" ? "Browse by theme" : "Select a task"
                                 font.pixelSize: 24; font.weight: Font.Medium; lineHeight: 1.2
                                 wrapMode: Text.Wrap
@@ -1153,13 +1493,36 @@ PanelWindow {
                                     id: detailBody
                                     width: parent.width
                                     spacing: 26
+                                    TextArea {
+                                        id: detailBodyField
+                                        width: parent.width
+                                        height: Math.max(implicitHeight, 140)
+                                        visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                        text: dash.taskBodyDraft
+                                        onTextChanged: if (visible) dash.taskBodyDraft = text
+                                        placeholderText: "Add a note — context, next step, anything worth keeping."
+                                        placeholderTextColor: theme.alpha(theme.text, 0.35)
+                                        color: theme.alpha(theme.text, 0.88)
+                                        wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText
+                                        selectByMouse: true
+                                        font.family: theme.font; font.pixelSize: 14
+                                        padding: 0; background: null
+                                        selectionColor: theme.accent; selectedTextColor: theme.background
+                                        Keys.onPressed: function(event) {
+                                            if (event.key === Qt.Key_Escape) { dash.cancelTaskEdit(); event.accepted = true; }
+                                            else if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                                                dash.commitTask(); event.accepted = true;
+                                            }
+                                        }
+                                    }
                                     Label {
                                         width: parent.width
+                                        visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
                                         text: dash.selectedTask && dash.selectedTask.body
                                             ? dash.selectedTask.body
                                             : dash.taskView === "Tags"
                                                 ? "Tags link tasks, notes and daily entries. Pick one to filter the list."
-                                                : "No notes on this task."
+                                                : "No notes on this task. Use Edit to add one."
                                         color: dash.selectedTask && dash.selectedTask.body ? theme.alpha(theme.text, 0.80) : theme.alpha(theme.text, 0.35)
                                         wrapMode: Text.Wrap; font.pixelSize: 14; lineHeight: 1.65
                                     }
@@ -1216,8 +1579,8 @@ PanelWindow {
                                 }
                             }
                             RowLayout {
-                                Layout.fillWidth: true; Layout.maximumWidth: 760
-                                spacing: 4
+                                Layout.fillWidth: false
+                                spacing: 6
                                 visible: !!dash.selectedTask
                                 ActionButton {
                                     icon: "play"; text: "Focus 25m"
@@ -1227,15 +1590,26 @@ PanelWindow {
                                     }
                                 }
                                 ActionButton {
-                                    icon: "pencil"; text: "Edit"
-                                    onClicked: dash.editTask(dash.selectedTask)
+                                    visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                    icon: "check"; text: "Save"
+                                    onClicked: dash.commitTask()
                                 }
-                                Item { Layout.fillWidth: true }
+                                ActionButton {
+                                    visible: !!dash.selectedTask && dash.editingTaskId === dash.selectedTask.id
+                                    icon: "x"; text: "Cancel"
+                                    onClicked: dash.cancelTaskEdit()
+                                }
+                                ActionButton {
+                                    visible: !dash.selectedTask || dash.editingTaskId !== dash.selectedTask.id
+                                    icon: "pencil"; text: "Edit"
+                                    onClicked: dash.editTask(dash.selectedTask, true)
+                                }
                                 IconButton {
                                     iconName: dash.selectedTask && dash.selectedTask.archived ? "undo" : "archive"
                                     label: "Archive selected task"
                                     onClicked: {
                                         if (!dash.selectedTask) return;
+                                        dash.captureTaskScroll();
                                         if (dash.selectedTask.archived) dash.store.restoreTask(dash.selectedTask.id);
                                         else { dash.store.archiveTask(dash.selectedTask.id); Qt.callLater(dash.selectFirstTask); }
                                     }
@@ -1289,34 +1663,50 @@ PanelWindow {
                     z: dash.focusedCard === "notes" ? 10 : 0
                     enabled: !dash.focusedCard || dash.focusedCard === "notes"
                     ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 24; anchors.topMargin: 32; spacing: 12
+                        anchors.fill: parent; anchors.margins: 24
+                        anchors.topMargin: dash.focusedCard === "notes" ? 10 : 32
+                        spacing: 12
                         RowLayout {
-                            Layout.fillWidth: true
+                            Layout.fillWidth: true; Layout.rightMargin: dash.focusedCard === "notes" ? 30 : 0
+                            spacing: 10
                             CardHeading { Layout.fillWidth: true; icon: "notebook-pen"; text: "Notepad" }
-                            Tab { text: "Write"; selected: dash.notesView === "write"; visible: dash.focusedCard === "notes"; onClicked: dash.showNotes("write") }
-                            Tab { text: "All notes"; selected: dash.notesView !== "write"; visible: dash.focusedCard === "notes"; onClicked: dash.showNotes("board") }
+                            NewNoteButton { onClicked: dash.createNoteForDay(dash.store.today) }
                         }
                         RowLayout {
-                            Layout.fillWidth: true; spacing: 4
-                            visible: dash.notesView === "write"
-                            Label { Layout.fillWidth: true; text: dash.store.noteDay; font.pixelSize: 12; opacity: 0.65 }
-                            Glyph { text: "‹"; onClicked: { page.forceActiveFocus(); dash.store.moveNoteDay(-1); } }
-                            Tab { text: "Today"; onClicked: { page.forceActiveFocus(); dash.store.noteDay = dash.store.today; } }
-                            Glyph { text: "›"; enabled: dash.store.noteDay < dash.store.today; onClicked: { page.forceActiveFocus(); dash.store.moveNoteDay(1); } }
+                            visible: dash.focusedCard === "notes" && dash.notesView !== "board"
+                            Layout.fillWidth: true; spacing: 8
+                            Tab { text: "‹ Board"; onClicked: dash.returnToBoard() }
+                            Item { Layout.fillWidth: true }
+                            DayArrow { iconName: "chevron-left"; Accessible.name: "Previous note"; enabled: dash.openNoteIndex > 0; onClicked: dash.browseNote(-1) }
+                            Label {
+                                text: dash.openNoteId ? Notes.boardDate(Notes.isDaily(dash.openNoteId) ? dash.store.noteDay : (dash.openNote ? dash.openNote.date : ""), dash.store.today) : "New note"
+                                font.pixelSize: 12; color: theme.muted
+                            }
+                            DayArrow { iconName: "chevron-right"; Accessible.name: "Next note"; enabled: dash.openNoteIndex >= 0 && dash.openNoteIndex < dash.allNotes.length - 1; onClicked: dash.browseNote(1) }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 10
+                            visible: dash.notesView === "write" && dash.focusedCard !== "notes"
+                            DayArrow { iconName: "chevron-left"; Accessible.name: "Previous day"; onClicked: dash.store.moveNoteDay(-1) }
+                            Label {
+                                text: Notes.boardDate(dash.store.noteDay, dash.store.today)
+                                font.pixelSize: 13; color: theme.alpha(theme.text, 0.8)
+                            }
+                            DayArrow { iconName: "chevron-right"; Accessible.name: "Next day"; enabled: dash.store.noteDay < dash.store.today; onClicked: dash.store.moveNoteDay(1) }
+                            Tab { text: "Today"; visible: dash.store.noteDay !== dash.store.today; onClicked: dash.store.noteDay = dash.store.today }
+                            Item { Layout.fillWidth: true }
                         }
                         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.alpha(theme.text, 0.14); visible: dash.notesView === "write" }
                         ScrollView {
                             visible: dash.notesView === "write"
                             Layout.fillWidth: true
-                            Layout.fillHeight: dash.focusedCard !== "notes"
-                            Layout.preferredHeight: dash.focusedCard === "notes" ? Math.round(parent.height * 0.40) : 0
-                            Layout.minimumHeight: dash.focusedCard === "notes" ? 200 : 0
+                            Layout.fillHeight: true
                             clip: true
                             TextArea {
                                 id: notes; text: dash.store.note
                                 onTextChanged: if (activeFocus) dash.store.setNote(text)
                                 placeholderText: "Catch a thought.\nMake a little space."; placeholderTextColor: theme.muted
-                                color: dash.textColor; wrapMode: TextEdit.Wrap; font.family: theme.font; font.pixelSize: 19
+                                color: dash.textColor; wrapMode: TextEdit.Wrap; font.family: theme.font; font.pixelSize: 16
                                 padding: 0; background: null; selectionColor: theme.accent; selectedTextColor: theme.background
                                 Keys.onPressed: function(event) {
                                     if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
@@ -1352,7 +1742,8 @@ PanelWindow {
                                         Icon { name: "file-text"; size: 12; tint: theme.alpha(theme.text, 0.55) }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: notePill.modelData.title
+                                             text: notePill.modelData.title
+                                             textFormat: Text.PlainText
                                             elide: Text.ElideRight; maximumLineCount: 1
                                             font.pixelSize: 11
                                             color: theme.alpha(theme.text, 0.82)
@@ -1372,21 +1763,28 @@ PanelWindow {
                             text: (notes.text.trim() ? notes.text.trim().split(/\s+/).length : 0) + " words · Ctrl+Enter → task"
                             font.pixelSize: 11; color: theme.alpha(theme.text, 0.5)
                         }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 4
-                            visible: dash.focusedCard === "notes" && dash.notesView !== "note"
-                            Label { Layout.fillWidth: true; text: "All notes"; font.pixelSize: 13; font.weight: Font.DemiBold }
-                            Label {
-                                text: dash.boardNotes.length + (dash.boardNotes.length === 1 ? " note" : " notes")
-                                font.pixelSize: 11; color: theme.alpha(theme.text, 0.5)
+                        Loader {
+                            id: notesLoader
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            visible: dash.notesView === "edit"
+                            active: dash.notesLoaded
+                            sourceComponent: Component {
+                                NotesPane {
+                                    store: dash.store; embedded: true
+                                    onFinished: dash.showNotes("board")
+                                }
+                            }
+                            onLoaded: if (dash.pendingNoteDay) {
+                                var pane = notesLoader.item as NotesPane;
+                                if (pane) { pane.createForDay(dash.pendingNoteDay); dash.pendingNoteDay = ""; }
                             }
                         }
                         GridView {
                             Layout.fillWidth: true; Layout.fillHeight: true
-                            visible: dash.focusedCard === "notes" && dash.notesView !== "note"
+                            Layout.topMargin: dash.notesView === "board" ? 10 : 0
+                            visible: dash.focusedCard === "notes" && dash.notesView === "board"
                             clip: true
-                            model: dash.boardNotes
+                            model: dash.allNotes
                             readonly property int columns: Math.max(1, Math.min(4, Math.floor(width / 300)))
                             cellWidth: Math.max(220, Math.floor(width / columns))
                             cellHeight: 190
@@ -1401,10 +1799,9 @@ PanelWindow {
                                 width: GridView.view.cellWidth - 12
                                 height: 178
                                 radius: 6
-                                color: theme.alpha(dash.noteTint(noteCard.modelData.id), 0.15)
+                                color: noteHover.hovered ? theme.hover : theme.raised
                                 border.width: 1
-                                border.color: noteHover.hovered ? theme.alpha(dash.noteTint(noteCard.modelData.id), 0.55)
-                                                                : theme.alpha(dash.noteTint(noteCard.modelData.id), 0.26)
+                                border.color: theme.alpha(theme.text, noteHover.hovered ? 0.14 : 0.05)
                                 Behavior on border.color { ColorAnimation { duration: Style.duration(120) } }
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 14; spacing: 8
@@ -1413,7 +1810,7 @@ PanelWindow {
                                         Icon { name: "file-text"; size: 12; tint: theme.alpha(theme.text, 0.55) }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: dash.noteDate(noteCard.modelData)
+                                        text: Notes.boardDate(noteCard.modelData.date, dash.store.today)
                                             font.pixelSize: 11; color: theme.alpha(theme.text, 0.6)
                                         }
                                         Label {
@@ -1424,13 +1821,15 @@ PanelWindow {
                                     }
                                     Label {
                                         Layout.fillWidth: true
-                                        text: noteCard.modelData.title
+                                         text: noteCard.modelData.title
+                                         textFormat: Text.PlainText
                                         font.pixelSize: 15; font.weight: Font.DemiBold
                                         wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                                     }
                                     Label {
                                         Layout.fillWidth: true; Layout.fillHeight: true
-                                        text: Notes.excerpt(Notes.plain(noteCard.modelData.body), 300) || "No text yet."
+                                         text: Notes.excerpt(Notes.plain(noteCard.modelData.body), 300) || "No text yet."
+                                         textFormat: Text.PlainText
                                         wrapMode: Text.Wrap; maximumLineCount: 5; elide: Text.ElideRight
                                         font.pixelSize: 12; lineHeight: 1.45
                                         color: noteCard.modelData.body ? theme.alpha(theme.text, 0.7) : theme.alpha(theme.text, 0.35)
@@ -1461,20 +1860,25 @@ PanelWindow {
                                 spacing: 12
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    Tab { text: "‹ All notes"; onClicked: dash.showNotes("board") }
+                                    Tab { text: "‹ Board"; onClicked: dash.showNotes("board") }
                                     Item { Layout.fillWidth: true }
                                     Tab {
                                         text: "Edit"
                                         onClicked: {
                                             if (!dash.openNote) return;
                                             dash.notesLoaded = true;
-                                            dash.store.showPulse("notes", dash.openNote.id);
+                                            dash.notesView = "edit";
+                                            Qt.callLater(function() {
+                                                var pane = notesLoader.item as NotesPane;
+                                                if (pane) pane.select(dash.openNote);
+                                            });
                                         }
                                     }
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: dash.openNote ? dash.openNote.title : ""
+                                     text: dash.openNote ? dash.openNote.title : ""
+                                     textFormat: Text.PlainText
                                     font.pixelSize: 24; font.weight: Font.DemiBold
                                     wrapMode: Text.Wrap
                                 }
@@ -1499,21 +1903,60 @@ PanelWindow {
                                         color: theme.accent
                                     }
                                 }
-                                Flickable {
+                                ScrollView {
                                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                                    boundsBehavior: Flickable.StopAtBounds
-                                    contentWidth: width
-                                    contentHeight: noteBodyText.implicitHeight
-                                    Text {
-                                        id: noteBodyText
+                                    Column {
                                         width: parent.width
-                                        text: dash.noteHtml(dash.openNote ? dash.openNote.body : "")
-                                        textFormat: Text.RichText
-                                        linkColor: theme.accent
-                                        wrapMode: Text.Wrap
-                                        color: theme.alpha(theme.text, 0.85)
-                                        font.family: theme.font; font.pixelSize: 15; lineHeight: 1.6
-                                        onLinkActivated: function(link) { dash.openWikiLink(link); }
+                                        spacing: 10
+                                        Repeater {
+                                            model: Notes.readingLines(dash.openNote ? dash.openNote.body : "")
+                                            Flow {
+                                                id: readingLine
+                                                required property var modelData
+                                                width: parent.width
+                                                spacing: 5
+                                                Repeater {
+                                                    model: modelData.parts
+                                                    delegate: Item {
+                                                        id: token
+                                                        required property var modelData
+                                                        readonly property bool reference: modelData.reference !== undefined
+                                                        width: reference ? refPill.implicitWidth : plainText.implicitWidth
+                                                        height: Math.max(refPill.implicitHeight, plainText.implicitHeight)
+                                                        Label {
+                                                            id: plainText
+                                                            visible: !token.reference
+                                                            text: token.modelData.text || ""
+                                                            textFormat: Text.PlainText
+                                                            font.pixelSize: 15
+                                                            font.weight: readingLine.modelData.heading ? Font.DemiBold : Font.Normal
+                                                            color: theme.text
+                                                        }
+                                                        Rectangle {
+                                                            id: refPill
+                                                            visible: token.reference
+                                                            implicitWidth: Math.min(refLabel.implicitWidth + 20, 360)
+                                                            implicitHeight: 28
+                                                            radius: 5
+                                                            color: theme.alpha(theme.accent, 0.18)
+                                                            Label {
+                                                                id: refLabel
+                                                                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                                             text: token.modelData.reference || ""
+                                                             textFormat: Text.PlainText
+                                                                elide: Text.ElideRight
+                                                                verticalAlignment: Text.AlignVCenter
+                                                                color: theme.text; font.pixelSize: 13; font.weight: Font.DemiBold
+                                                            }
+                                                            MouseArea {
+                                                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: dash.openWikiLink(token.modelData.reference)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1521,16 +1964,38 @@ PanelWindow {
                     }
                 }
                 Card {
-                    role: "events"; volume: Visual.volume(dash.calendarDay ? dash.calendarDay.events.length : 0)
+                    role: "events"; volume: Visual.volume(dash.visibleEvents.length)
+                    attention: dash.eventAttention
                     color: theme.events
                     x: workspaceGrid.sx("events"); y: workspaceGrid.sy("events")
                     width: workspaceGrid.sw("events"); height: workspaceGrid.sh("events")
                     z: dash.focusedCard === "events" ? 10 : 0
                     enabled: !dash.focusedCard || dash.focusedCard === "events"
                     ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 24; anchors.topMargin: 35; spacing: 16
+                        anchors.fill: parent; anchors.margins: 24; anchors.topMargin: 35; spacing: 12
                         CardHeading { Layout.fillWidth: true; icon: "calendar"; text: "Events" }
                         RowLayout {
+                            spacing: 14
+                            Tab { text: "Upcoming " + dash.eventRows.length; selected: dash.eventView === "upcoming"; onClicked: dash.eventView = "upcoming" }
+                            Tab { text: "Day"; selected: dash.eventView === "day"; onClicked: dash.eventView = "day" }
+                            Item { Layout.fillWidth: true }
+                            Label { visible: dash.eventView === "upcoming"; text: "Next " + dash.store.agendaDays.length + " days"; font.pixelSize: 12; opacity: 0.55 }
+                        }
+                        RowLayout {
+                            spacing: 12
+                            Repeater {
+                                model: dash.eventSourceTabs
+                                Tab {
+                                    required property var modelData
+                                    text: modelData.label + " " + modelData.count
+                                    selected: dash.eventSourceFilter === modelData.key
+                                    onClicked: dash.eventSourceFilter = (dash.eventSourceFilter === modelData.key && modelData.key !== "all") ? "all" : modelData.key
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            visible: dash.eventView === "day"
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 3
                                 Label { Layout.fillWidth: true; visible: !!dash.calendarDay; text: dash.calendarDay ? Qt.formatDate(new Date(dash.calendarDay.date + "T12:00:00"), "dddd") : ""; font.pixelSize: 14; font.weight: Font.DemiBold }
@@ -1539,32 +2004,55 @@ PanelWindow {
                             Glyph { objectName: "dashboard-previous"; text: "‹"; enabled: dash.calendarIndex > 0; onClicked: dash.moveDay(-1) }
                             Glyph { objectName: "dashboard-next"; text: "›"; enabled: dash.calendarIndex < dash.store.agendaDays.length - 1; onClicked: dash.moveDay(1) }
                         }
-                        Tab { text: "Today"; visible: dash.calendarDate !== dash.store.calendarToday; onClicked: dash.calendarDate = dash.store.calendarToday }
+                        Tab { text: "Today"; visible: dash.eventView === "day" && dash.calendarDate !== dash.store.calendarToday; onClicked: dash.calendarDate = dash.store.calendarToday }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 6
                             Entry { id: eventTitle; Layout.fillWidth: true; maximumLength: 256; placeholderText: "＋  Add an event"; onAccepted: dash.submitEvent() }
                             Entry { id: eventStart; Layout.fillWidth: true; maximumLength: 32; placeholderText: "Starts (optional) · Enter to add"; onAccepted: dash.submitEvent() }
                         }
                         ListView {
-                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 14
-                            model: dash.calendarDay ? dash.calendarDay.events : []
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 10
+                            model: dash.visibleEvents
                             ScrollBar.vertical: ScrollBar {}
                             delegate: AbstractButton {
                                 id: eventLink
                                 objectName: "event-open"
                                 required property var modelData
-                                width: ListView.view.width; height: 102; padding: 13
+                                width: ListView.view.width; height: eventLink.modelData.groupStart ? 118 : 96; padding: 13
                                 hoverEnabled: true
+                                opacity: (eventLink.modelData.outcome === "fired" || eventLink.modelData.paused) ? 0.55 : 1
                                 Accessible.name: "Open calendar: " + (modelData.title || "Untitled event")
-                                onClicked: dash.store.openCalendar(dash.calendarDate)
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                ToolTip.visible: hovered; ToolTip.text: "Open full calendar"
+                                onClicked: if (eventLink.modelData.source !== "opencode") dash.store.openCalendar(dash.calendarDate)
+                                HoverHandler { cursorShape: eventLink.modelData.source === "opencode" ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                                ToolTip.visible: hovered; ToolTip.text: eventLink.modelData.source === "opencode" ? "OpenCode automation · derived, read-only" : "Open full calendar"
                                 background: Rectangle { radius: 3; color: eventLink.hovered ? theme.hover : theme.raised }
-                                contentItem: ColumnLayout {
-                                    spacing: 7
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.title || "Untitled event"; font.weight: Font.Medium; font.pixelSize: 16; wrapMode: Text.Wrap; maximumLineCount: 2 }
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.all_day ? "All day" : dash.eventClock(eventLink.modelData.start_ms) + " – " + dash.eventClock(eventLink.modelData.end_ms); font.pixelSize: 12; opacity: 0.7 }
-                                    Label { Layout.fillWidth: true; text: eventLink.modelData.calendar || ""; font.pixelSize: 11; opacity: 0.55 }
+                                contentItem: RowLayout {
+                                    spacing: 12
+                                    Item {
+                                        Layout.preferredWidth: 18; Layout.preferredHeight: 18
+                                        Layout.alignment: Qt.AlignTop; Layout.topMargin: 3
+                                        Icon { anchors.fill: parent; name: "repeat"; size: 18; visible: eventLink.modelData.source === "opencode" && eventLink.modelData.kind === "repeat" }
+                                        Icon { anchors.fill: parent; name: "circle-dot"; size: 18; visible: eventLink.modelData.source === "opencode" && eventLink.modelData.kind !== "repeat" }
+                                        Icon { anchors.fill: parent; name: "calendar"; size: 18; visible: eventLink.modelData.source !== "opencode" }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 5
+                                        Label { visible: !!eventLink.modelData.groupStart; text: eventLink.modelData.groupLabel || eventLink.modelData.dayLabel || ""; font.pixelSize: 11; font.weight: Font.DemiBold; opacity: 0.7 }
+                                        Label { Layout.fillWidth: true; text: eventLink.modelData.title || "Untitled event"; font.weight: Font.Medium; font.pixelSize: 16; wrapMode: Text.Wrap; maximumLineCount: 2; color: eventLink.modelData.outcome === "failed" ? theme.urgent : theme.text }
+                                        Label { Layout.fillWidth: true; text: (eventLink.modelData.all_day ? "All day" : dash.eventClock(eventLink.modelData.start_ms) + " – " + dash.eventClock(eventLink.modelData.end_ms)) + (dash.eventView === "upcoming" ? " · " + (eventLink.modelData.dayLabel || "") : ""); font.pixelSize: 12; opacity: 0.7 }
+                                        RowLayout {
+                                            spacing: 6
+                                            Label { text: eventLink.modelData.source === "opencode"
+                                                ? "OpenCode · " + (eventLink.modelData.kind === "repeat" ? "Repeats" : "One-off") + (eventLink.modelData.status === "active" ? " · Active" : "")
+                                                : (eventLink.modelData.calendar || "Calendar"); font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "pause"; size: 12; visible: !!eventLink.modelData.paused }
+                                            Label { text: "Paused"; visible: !!eventLink.modelData.paused; font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "check"; size: 12; visible: eventLink.modelData.outcome === "fired" }
+                                            Label { text: "Fired"; visible: eventLink.modelData.outcome === "fired"; font.pixelSize: 11; opacity: 0.55 }
+                                            Icon { name: "alert-triangle"; size: 12; tint: theme.urgent; visible: eventLink.modelData.outcome === "failed" }
+                                            Label { text: "Failed"; visible: eventLink.modelData.outcome === "failed"; font.pixelSize: 11; color: theme.urgent }
+                                        }
+                                    }
                                 }
                                 Glyph {
                                     anchors.right: parent.right; anchors.top: parent.top; z: 2
@@ -1577,11 +2065,11 @@ PanelWindow {
                             Column {
                                 anchors.centerIn: parent; width: parent.width; spacing: 12; visible: parent.count === 0
                                 Label { width: parent.width; text: "Nothing scheduled"; font.pixelSize: 21; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter }
-                                Label { width: parent.width; text: dash.store.agendaDays.length ? "Pick another day with the arrows above." : dash.store.calendarSource === "off" ? "Calendar is off. Choose a source in Connections." : dash.store.calendarSource === "google" ? "Connect Google Calendar in Connections to see events here." : dash.store.calendarSource === "caldav" ? "Connect your CalDAV calendar in Connections, or add an event above." : "Connect your calendars in OmaCal to see events here."; font.pixelSize: 14; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; opacity: 0.65 }
+                                Label { width: parent.width; text: dash.eventSourceFilter !== "all" ? "No events from this source. Pick All to clear the filter." : dash.store.agendaDays.length ? "Try another day or source filter." : dash.store.calendarSource === "off" ? "Calendar is off. Choose a source in Connections." : "Connect a calendar in Connections to see events here."; font.pixelSize: 14; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; opacity: 0.65 }
                             }
                         }
                         Label { visible: dash.store.calendarSource === "google" && !!dash.store.googleCalendar.lastError; text: dash.store.googleCalendar.lastError; Layout.fillWidth: true; wrapMode: Text.Wrap; color: theme.urgent; font.pixelSize: 12 }
-                        Label { Layout.fillWidth: true; text: dash.store.calendarName + " · " + dash.store.agendaDays.length + " days available"; font.pixelSize: 12; opacity: 0.65 }
+                        Label { Layout.fillWidth: true; text: dash.store.calendarName + " · " + dash.store.agendaDays.length + " days · " + dash.visibleEvents.length + " shown"; font.pixelSize: 12; opacity: 0.65 }
                     }
                 }
                 Card {
@@ -1618,13 +2106,16 @@ PanelWindow {
             // Heavy panes are created on first use and then hidden when closed.
             // They never block the initial workspace paint.
             Loader {
-                id: notesLoader
+                id: coachLoader
                 Layout.fillWidth: true; Layout.fillHeight: true
-                active: dash.notesLoaded; asynchronous: true
-                visible: dash.notesOpen
-                opacity: dash.notesOpen ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
-                sourceComponent: Component { NotesPane { store: dash.store } }
+                active: dash.coachLoaded; asynchronous: true
+                visible: dash.coachOpen && dash.visible
+                onActiveChanged: if (active) setSource("CoachPane.qml", {coach: dash.store.coach});
+                onLoaded: {
+                    if (!item || !dash.restoreCoach.section) return;
+                    item.restore(dash.restoreCoach);
+                    dash.restoreCoach = ({});
+                }
             }
             Loader {
                 id: connectionsLoader
@@ -1661,7 +2152,7 @@ PanelWindow {
                 }
             }
             RowLayout {
-                Label { Layout.fillWidth: true; text: dash.store.notice || "Your day, a little closer."; color: theme.muted; font.pixelSize: 13 }
+                Label { Layout.fillWidth: true; text: dash.store.notice || "Your routines in one place"; color: theme.muted; font.pixelSize: 13 }
                 Label { text: dash.compact ? "Hover to open · Pin to keep open" : "Esc to return to the workspace"; color: theme.muted; font.pixelSize: 13 }
             }
         }

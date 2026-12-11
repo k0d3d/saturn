@@ -64,6 +64,19 @@ function attention(tasks, today, unread) {
     return {level: 0, count: 0, reason: ""};
 }
 
+// A failed OpenCode automation in the last day raises the Events card's dot:
+// a bot that broke overnight deserves a look, at the same weight as unread mail.
+function automationAttention(rows, now) {
+    var list = Array.isArray(rows) ? rows : [];
+    var count = 0;
+    for (var i = 0; i < list.length; i++) {
+        var row = list[i] || {};
+        if (row.outcome === "failed" && typeof row.start_ms === "number"
+            && now - row.start_ms <= 86400000) count++;
+    }
+    return count > 0 ? {level: 1, count: count, reason: "automation"} : {level: 0, count: 0, reason: ""};
+}
+
 // Library notes dated to a day, oldest pinned first, then most recently
 // edited. Daily notes are excluded: the daily note is the hub itself.
 function forDay(state, day) {

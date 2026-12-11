@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Added **Coach**, a pane next to Insights and Connections. Add a YouTube video or an EPUB/PDF/TXT/Markdown book, and Coach finds the parts worth your time, tied to your own tasks, notes and memories. Nothing is analysed until you submit it; typing or pasting a link only fills the field. Each moment shows its transcript timecode or passage and why it fits you, and a kept idea survives.
+- Reworked Coach around watching and reading: the video or book is the main surface with a bounded coaching panel alongside, Library and Kept are tiles rather than full-width rows, and **Add source** is a compact labelled form. Buttons and inputs have proper hit areas, focus and spacing; the model name is no longer shown in the pane.
+- Fixed inline video playback failing with "Could not open file": stream URLs are now resolved with YouTube's embedded client, whose URLs can be opened by a plain media player, with the old client kept as a fallback.
+- Fixed Coach "Watch moment" after a stream error: a stale, failed URL is now resolved again before seeking, so another moment retries playback instead of showing "Could not open file" forever. Expanded moments also scroll their actions into view, so Watch moment and Keep are not clipped at the bottom of the panel.
+- Coach now restores playback position (per source), unsent drafts and scroll positions with the rest of the per-screen state. Reopening seeks to where you stopped without playing on its own.
+- "Not relevant" is now a real signal: kept and dismissed titles are passed to later section reviews so dismissed ideas are not offered again, and hiding a moment can be undone from the panel.
+- Added loading states to Coach: preparing a stream, buffering, opening a source and a running review or answer each show a spinner, and a stream that fails can be retried. Playback starts only when you ask for it and pauses when you leave the source.
+- Fixed Coach opening through `saturn coachSource` (and any pane requested over IPC) being overridden by the saved-state restore when that pane was closed last time. An explicitly requested pane and source now win.
+- Coach reviews long sources in resumable sections. Each section commits atomically, so a paused, failed or interrupted run never repeats completed work and never writes half a section. Pause stops the run that is active, not just the next one.
+- YouTube playback happens inside the pane: the source is resolved to a single progressive stream and **Watch moment** seeks to that moment, with transcript timestamps seeking too. **Open on YouTube** deep-links instead when a stream is unavailable.
+- Added hidden, evidence-linked memory. An LLM writes short, scoped memories from tasks, notes and the questions you type; each cites the exact records it came from, is retired when its evidence changes, and is superseded (never deleted) by an explicit correction. Nothing is inferred from viewing or keeping advice. Its store and scripts stay ready for a Memory surface later.
+- Coach calls OpenCode through owned sessions: the session is recorded before it is created, denied every tool, archived, then interrupted and deleted. A crash leaves the record behind, and further runs stay blocked until cleanup succeeds — `saturn coach recover` retries. No orphaned or dangling sessions.
+- Fixed Coach reviews aborting on a single bad section: citations the model invented are now pruned instead of failing the section, a missing `evidence` field is tolerated, and a section that still fails is reported as `partial` with **Resume**, keeping every section already committed. A 40-minute talk no longer loses seven minutes of work to one malformed answer.
+- Fixed YouTube caption fetches failing with HTTP 429: tracks are requested one at a time with the original (`en-orig`) first, retried once, and rate limiting is reported as "try again in a minute" rather than a raw extractor traceback.
+- Fixed a detached Coach run cancelling itself with `Paused`: only the parent-death signal is used now, so background jobs are not mistaken for orphans.
+- Fixed the pane warning about pending OpenCode cleanup while a job was still running; a live job's own session is no longer counted as stale.
+- Coach defaults to the paid `opencode-go/deepseek-v4.1-flash` rather than inheriting `settings.llm.model`: the free tagging model hits a shared quota and dies mid-review. The choice is per-store, so changing it never changes task tagging.
+- Added `saturn coach` commands so agents and the shell share one backend: `youtube`, `book`, `list`, `detail`, `resume`, `pause`, `ask`, `feedback`, `play`, `clipboard`, `recover` and `set-model`.
+- Fixed Events ordering: Upcoming groups by day (all-day first, then timed) so date headers never jump back and forth, and the whole list is now newest-first — future days run from the latest back to today, then the Earlier section continues backwards — so scrolling down always reveals earlier events.
+- Reworked the Events card: Lucide icons now mark one-shot vs recurring automations, paused jobs and fired/failed outcomes with text labels; source tabs (`All`, `OpenCode`, `Google`, `Local`) carry live counts and filter the list; a new Upcoming view groups events across all merged days so tomorrow's automation is visible without paging. Day view and Today shortcut remain, and both view and filter persist in ui-state.
+- OpenCode automations now appear in the Events card as derived, read-only events: `◦` marks one-shot runs, `∞` recurring ones, fired runs dim with their outcome, and a failure in the last day raises the card's attention dot. The feed is pulled from OpenCode's local database and merged onto the agenda without ever being persisted or synced; `saturn automations list|feed` exposes it from the shell and `settings.automations.enabled` turns it off.
+- Task titles are now tagged automatically. The shell and the offline API both derive lowercase tags from meaningful title words on add, and renaming adds new words without wiping curated tags. A scheduled background pass refines them via OpenCode's DeepSeek model and turns them into graph edges; run it hourly from a user timer, with `settings.llm` (model, hours, batch, timeout, prompt) configurable through `saturn data settings-set` until a settings screen exists.
+
+- The dashboard header mark is now animated: the SVG is split into back-ring, planet, front-ring and star layers so the two ring bands counter-rotate and the stars twinkle on staggered cycles, with a quiet focus-reactive halo. The bar icon stays a calm static raster.
+- Closing the workspace (X, Escape or any other close path) now saves the open card and its navigation per screen to a local `ui-state.json`. Relaunching reopens that card, note, task, day and tab instead of resetting to the five-card grid. The state stays out of the synced workspace file.
+- The due-date field now accepts `today`, `tomorrow`, `next <weekday>` and ISO dates. Previously typing `tomorrow` there was silently discarded; both task creation and inline due editing use the same parser as title dates.
+
 - Added a fullscreen, borderless card workspace: asymmetric five-card grid, exposed stack layers for volume, attention dot, session-local last-viewed tick, and animated expand/collapse focus.
 - Removed the compact/collapsed workspace and hover-to-open behavior; the bar now opens the full workspace directly.
 - Replaced filled button rows with text tabs, hover-only task actions, inline add fields and a clickable Focus timer dial.
@@ -16,11 +43,11 @@
 - Expanded Tasks is now a full-height two-pane split: a darker 40% list side, a borderless 60% detail side on the card itself, and one hairline divider. Added a `Tags` tab with a frequency-sized tag cloud that filters the list.
 - A focused card now takes 84% of the workspace; the remaining strip is a `SWITCH` rail of the other cards as clickable mini cards with live captions.
 - Escape is a window shortcut, so it closes the workspace even when a text field has focus.
-- New Saturn brand mark generated with Recraft V3 SVG on Replicate; the shell uses a mipmapped PNG so the mark stays crisp at header size.
+- New Saturn brand mark generated with Recraft V3 SVG on Replicate; the generated navy backdrop was removed so the mark and its mipmapped PNG are transparent in the header and bar.
 - The header tagline now rotates through twenty aphorisms and attributed quotations about time, attention and work. Removed the last-viewed bookmark tick from card chrome.
 - Every card heading now carries its icon. Notepad was rebuilt around a larger daily editor, compact today's-note pills and an expanded board of tinted note cards; the old full-width linked-note rows are gone.
-- Notepad has Write / All notes / full-card Note views; wiki links render as links in the reading view and are stripped from previews.
-- Saturn now opens on the focused monitor only and dismisses itself when that monitor's workspace changes.
+- Notepad opens on a Board of all library and daily notes, with relative dates. `New note` and clicking a card open the same embedded editor. Back/close/Escape return to Board; chevrons browse between notes. Write/Board tabs and the standalone Notes screen are gone.
+- Saturn opens on the focused monitor only; switching monitors closes the previous overlay. Its fullscreen panel no longer requests exclusive keyboard focus, and workspace events recheck its opening workspace.
 
 ## 0.8.0
 

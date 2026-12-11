@@ -1,0 +1,23 @@
+{
+  "stopwords": ["about", "after", "again", "allow", "also", "from", "have", "into", "make", "more", "most", "next", "only", "other", "over", "that", "the", "their", "them", "this", "into", "when", "where", "which", "with", "work", "your"],
+  "minLearnCount": 2,
+  "tags": {
+    "omarchy": ["omarchy", "hyprland", "wayland", "shell", "bar", "wallpaper", "theme"],
+    "saturn": ["saturn", "mind map", "daily note", "focus timer"],
+    "opencode": ["opencode", "session", "chat message", "chat messages"],
+    "agents": ["agent", "agentic", "mcp", "crewai"],
+    "video": ["video", "videos", "screencast", "shorts", "reel", "tiktok", "youtube", "clip"],
+    "content": ["content", "post", "posts", "blog", "article", "best of"],
+    "sendlove": ["sendlove", "gift", "gifts", "office gifts", "warehouse", "prices"],
+    "kindatwins": ["kindatwins"],
+    "privacy": ["privacy", "pii", "credentials", "secrets"],
+    "ui": ["ui", "mini map", "switcher", "layout", "maximized"],
+    "hardware": ["hardware", "camera", "s21", "phone"],
+    "security": ["security", "firewall", "vpn"],
+    "graph": ["graph", "knowledge graph", "edges", "backlinks"],
+    "sms": ["sms", "campaign", "recipients"],
+    "analytics": ["analytics", "metrics"],
+    "clipboard": ["clipboard"],
+    "local-dev": ["local dev", "localhost"]
+  }
+}

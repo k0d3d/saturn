@@ -72,6 +72,19 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(self.call('restore-note', note_id)['ok'], True)
         self.assertEqual(self.call('get')['notesV2'][0]['archived'], False)
 
+    def test_add_task_applies_auto_tags(self):
+        self.call('add-task', 'Video about Omarchy')
+        self.assertEqual(self.call('get')['tasks'][0]['tags'], ['omarchy', 'video'])
+
+    def test_auto_tag_pass_restores_cleared_tags(self):
+        created = self.call('add-task', 'Video about Omarchy')
+        task_id = created['id']
+        self.call('set-tags', task_id, '')
+        self.assertEqual(self.call('get')['tasks'][0]['tags'], [])
+        result = self.call('auto-tag')
+        self.assertEqual(result['updated'], [task_id])
+        self.assertEqual(self.call('get')['tasks'][0]['tags'], ['omarchy', 'video'])
+
     def test_writes_refuse_while_shell_is_live(self):
         before = self.call('get')
         with patch.object(api, 'shell_live', return_value=True):

@@ -18,7 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import initialize  # noqa: E402
+from settings import normalise as normalise_settings  # noqa: E402
 
 DATA_HOME = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
 DATA_DIR = DATA_HOME / 'saturn'
@@ -26,8 +28,8 @@ WORKSPACE = DATA_DIR / 'workspace.json'
 LOCK = DATA_DIR / '.workspace.lock'
 BACKUPS = DATA_HOME / 'omaowl-backups'
 DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
-WRITE_COMMANDS = {'add-task', 'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-tags',
-                  'add-note', 'update-note', 'pin-note', 'archive-note', 'restore-note'}
+WRITE_COMMANDS = {'add-task', 'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-body', 'set-tags',
+                  'add-note', 'update-note', 'pin-note', 'archive-note', 'restore-note', 'settings-set'}
 
 
 def output(payload):
@@ -143,7 +145,7 @@ def main(argv):
         fail('A command is required. Try: get, tasks-list, add-task, notes-list, add-note, search')
     command = argv[0]
     args = argv[1:]
-    if command not in WRITE_COMMANDS and command not in {'get', 'status', 'sync-status', 'tasks-list', 'notes-list', 'search'}:
+    if command not in WRITE_COMMANDS and command not in {'get', 'status', 'sync-status', 'settings', 'tasks-list', 'notes-list', 'search'}:
         fail('Unknown data command')
     if command in WRITE_COMMANDS and shell_live():
         fail('Saturn shell is running; use `saturn data ...` so the live workspace stays in sync', 3)
@@ -156,6 +158,18 @@ def main(argv):
                     'notes': len(state.get('notesV2', [])) + len(state.get('notes', {}))})
         elif command == 'sync-status':
             output(state.get('sync', {}))
+        elif command == 'settings':
+            output(state.get('settings', {}))
+        elif command == 'settings-set':
+            try:
+                raw = json.loads(args[0] if args else '{}')
+            except (ValueError, TypeError):
+                fail('Settings must be a JSON object')
+            if not isinstance(raw, dict):
+                fail('Settings must be a JSON object')
+            state['settings'] = normalise_settings(raw)
+            write_state(state, command)
+            output({'ok': True, 'settings': state['settings']})
         elif command == 'tasks-list':
             output(state.get('tasks', []))
         elif command == 'notes-list':
@@ -179,10 +193,10 @@ def main(argv):
             state.setdefault('tasks', []).insert(0, task)
             write_state(state, command)
             output({'ok': True, 'id': task['id'], 'due': due})
-        elif command in {'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-tags', 'pin-note', 'archive-note', 'restore-note'}:
+        elif command in {'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-body', 'set-tags', 'pin-note', 'archive-note', 'restore-note'}:
             if not args:
                 fail('An id is required')
-            collection = state.get('tasks', []) if command in {'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-tags'} else state.get('notesV2', [])
+            collection = state.get('tasks', []) if command in {'complete-task', 'archive-task', 'restore-task', 'set-due', 'set-body', 'set-tags'} else state.get('notesV2', [])
             item = find(collection, args[0])
             if not item:
                 fail('No such id')
@@ -200,6 +214,8 @@ def main(argv):
                     item['archivedAt'] = 0
             elif command == 'set-due':
                 item['due'] = parse_due(args[1] if len(args) > 1 else '')
+            elif command == 'set-body':
+                item['body'] = str(args[1] if len(args) > 1 else '')[:10000]
             elif command == 'set-tags':
                 item['tags'] = clean_tags(args[1] if len(args) > 1 else '')
             elif command == 'pin-note':

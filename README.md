@@ -93,7 +93,14 @@ Tasks are local to this computer. No account is needed and nothing is uploaded.
 - **Archive** hides a task from every active list. Use ↩ to restore it.
 - The add field understands `tomorrow`, `today`, `next Mon` and `YYYY-MM-DD`;
   the **Today** / **Tomorrow** chips and the due field set an explicit date.
-- ▶ selects a task for the focus timer. Long titles wrap in full.
+- ▶ selects a task for the focus timer. Long titles wrap in full.- Titles are tagged instantly from their meaningful words (`Buy milk tomorrow`
+  becomes tag `milk`). Renaming adds new words without dropping curated tags.
+  A scheduled pass refines those tags with OpenCode's local DeepSeek model;
+  `saturn tags status` shows the schedule and `saturn tags run` forces a pass.
+  Configure it in `workspace.settings.llm` — `enabled`, `model`, `hours` (24h),
+  `batch`, `timeout` and an optional `prompt` — with
+  `saturn data settings-set '{"llm":{"hours":[9,18]}}'`. There is no settings
+  screen yet. Refined tags become graph nodes and edges in `saturn graph`.
 - Tasks are stored with `due`, `completedAt`, `archived`, tags and timestamps in
   `~/.local/share/saturn/workspace.json`, so an AI agent can read and update them.
 - `saturn tasks` lists tasks; `saturn tasks add "Buy milk tomorrow"`,
@@ -124,6 +131,18 @@ conflicted event. Archiving hides an event locally but does **not** delete it
 from the remote calendar. Remote deletions are not propagated to the workspace.
 Google Calendar events open in the browser; CalDAV events stay in the workspace.
 
+Scheduled **OpenCode automations** appear in the Events card as derived,
+read-only entries. Lucide stroke icons mark schedule type (recurring vs
+one-shot), paused state, and outcome (`Fired`, `Failed`); fired runs dim and
+failures tint urgent. The card opens on an **Upcoming** view that groups events
+across all merged days, newest first, with a **Day** view and **Today** shortcut still there.
+Source tabs (`All`, `OpenCode`, `Google`, `Local`, …) show live counts and
+filter the list. A failure in the last day raises the card's attention dot.
+They are pulled from OpenCode's local database every few minutes and are never
+written to `workspace.json` or synced to a remote calendar. Switch them off with
+`saturn data settings-set '{"automations":{"enabled":false}}'`, and inspect
+them with `saturn automations list` or `saturn automations feed [days] [back]`.
+
 ## Focus and notes
 
 25/50-minute presets, custom minutes, stopwatch, pause/resume and +5 minutes.
@@ -149,6 +168,46 @@ Up to 50 recent Imbox entries are loaded; full mail remains available through **
 All surfaces, text, accent colors and fonts bind to Omarchy’s live theme. Cards
 are borderless and use theme-tinted surfaces; the workspace, command bar and
 focus notch have square corners.
+
+## Coach
+
+**Coach** turns something you want to learn from into advice you can act on.
+Add a YouTube video or an EPUB, PDF, TXT or Markdown book, and Coach reads it
+against your own workspace: your tasks, your notes and the memories it has
+built from them.
+
+- Watch or read with coaching alongside: the video or book is the main surface,
+  with the moments that matter and a conversation in a side panel.
+- Nothing runs on paste. **Add source** takes a link and an optional focus, and
+  only **Add video** starts the work.
+- Long sources are reviewed in sections and each section is kept as soon as it
+  finishes, so **Cancel** and **Resume review** never redo finished work.
+- Each moment shows when it appears (a timecode for video, a passage for books)
+  and why it fits you. **Keep** files it under **Kept**; **Not relevant** hides
+  it with an Undo, and later reviews are told which ideas you kept or rejected.
+- Your place is saved: playback position per source, unsent questions and the
+  add-source draft, and scroll positions come back when you reopen Saturn.
+- For video, **Watch moment** plays it in place from that point, and transcript
+  timestamps seek too. **Open on YouTube** is the fallback.
+- **Ask** continues in the source's own conversation, and your question becomes
+  part of what Coach remembers.
+
+Coach needs an OpenCode model. It uses the paid
+`opencode-go/deepseek-v4.1-flash` by default — the free tagging model shares a
+quota and fails part-way through a review. Change it with
+`saturn coach set-model provider/model`; `opencode-go/deepseek-v4-pro` is
+available for harder books.
+
+Coach keeps its own store at
+`${XDG_DATA_HOME:-~/.local/share}/saturn/coach.sqlite`: sources and their
+passages, guidance and feedback, conversations, memory and job checkpoints. It
+never writes to `workspace.json`; tasks and notes stay the only source for
+their own content.
+
+Two things are deliberately invisible for now: Coach writes memory but shows no
+Memory surface, and it never treats watching or keeping advice as agreement.
+Memories are short, scoped, cite the records they came from, and are retired
+when that evidence changes.
 
 ## Storage
 
@@ -234,6 +293,8 @@ omarchy-shell saturn status
 omarchy-shell saturn notesOpen
 saturn tasks [list|add|complete|archive|restore|due] ...
 saturn notes [list|search|add|update|pin|archive|restore] ...
+saturn coach [open ID|youtube URL|book PATH|list|kept|detail ID|resume ID|pause|recover]
+saturn coach [ask ID "question"|feedback ID keep|dismiss|restore|clipboard|play ID|set-model provider/model]
 omarchy plugin disable k0d3d.saturn
 omarchy plugin enable k0d3d.saturn
 ```

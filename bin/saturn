@@ -2,6 +2,16 @@
 set -euo pipefail
 action="${1:-open}"
 case "$action" in
+  coach)
+    shift
+    if [[ $# -eq 0 ]]; then
+      exec omarchy-shell saturn coach
+    fi
+    if [[ "$1" == open ]]; then
+      exec omarchy-shell saturn coachSource "${2:-}"
+    fi
+    exec /usr/bin/python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/coach.py" "$@"
+    ;;
   tasks)
     shift
     sub="${1:-list}"; a="${2:-}"; b="${3:-}"
@@ -40,8 +50,16 @@ case "$action" in
     shift
     exec python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/saturn_graph.py" "$@"
     ;;
+  tags)
+    shift
+    exec python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/llm_tags.py" "$@"
+    ;;
+  automations)
+    shift
+    exec python3 "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../scripts/automations_feed.py" "$@"
+    ;;
   open|notesOpen|command|connections|dashboard|close|status|toggle) exec_shell_command=(omarchy-shell saturn "$action") ;;
-  --version) echo 'Saturn 0.8.0'; exit 0 ;;
+  --version) echo 'Saturn 0.9.0'; exit 0 ;;
   --help|-h)
     echo 'Usage: saturn [open|notesOpen|command|connections|dashboard|close|status|toggle'
     echo '       tasks [list|add|complete|archive|restore|due] ...'
@@ -50,6 +68,10 @@ case "$action" in
     echo '       vault [push|pull|sync|status]'
     echo '       calendar [list|add|archive|sync|status]'
     echo '       graph [status|reindex|link|unlink|neighbors|backlinks|path|list|resolve|forget|backup]'
+    echo '       tags [run|retag|status]'
+    echo '       automations [list|feed] [days] [back]'
+    echo '       coach [open ID|youtube URL|book PATH|list|kept|detail ID|resume ID|pause|recover]'
+    echo '       coach [ask ID "question"|feedback ID keep|dismiss|restore|clipboard|play ID|set-model provider/model]'
     exit 0 ;;
   *)
     if [[ "$action" == assistant || "$action" == messages || "$action" == voice* || "$action" == grok* ]]; then

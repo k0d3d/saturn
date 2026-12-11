@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import "Logic.js" as Logic
 import "Dates.js" as Dates
+import "Settings.js" as Settings
 import "Notes.js" as Notes
 import "Visual.js" as Visual
 
@@ -21,9 +22,37 @@ Item {
     property bool storagePrepared: false
     property string error: ""
     property string notice: ""
+    readonly property alias coach: coachController
+    CoachStore { id: coachController; ready: root.ready }
+    onRevisionChanged: if (ready) coachMemoryDelay.restart()
+    Timer {
+        id: coachMemoryDelay
+        interval: 30000
+        onTriggered: {
+            if (coachController.busy) { restart(); return; }
+            if (root.workspace.settings && root.workspace.settings.llm && root.workspace.settings.llm.enabled === false) return;
+            coachController.invoke("memory", []);
+        }
+    }
     property string notesQuery: ""
     // UI-local navigation target. It never touches workspace.json.
     property string notesSelection: ""
+    // Per-screen panel navigation, saved separately from the synced workspace.
+    property var uiState: ({})
+    function uiStateFor(screenName) {
+        var entry = root.uiState[String(screenName || "")];
+        return entry && typeof entry === "object" ? entry : ({});
+    }
+    function saveUiState(screenName, state) {
+        var key = String(screenName || "");
+        if (!key || !root.storagePrepared) return;
+        var next = {};
+        for (var k in root.uiState) next[k] = root.uiState[k];
+        next[key] = state || {};
+        root.uiState = next;
+        uiStorage.setText(JSON.stringify(next));
+    }
+
     // Canonical serialization the shell last wrote, used to ignore its own file events.
     property string lastPersisted: ""
     property double now: Date.now()
@@ -32,6 +61,7 @@ Item {
     property string noteDay: today
     property var agenda: []
     property var agendaDays: []
+    property var automationRows: ([])
     property string calendarToday: today
     property var calendarClocks: ({})
     property string calendarTimezone: ""
@@ -65,6 +95,12 @@ Item {
         if (!ready || ["omacal","google","caldav","off"].indexOf(source)<0) return;
         workspace=Object.assign({},workspace,{calendarSource:source}); changed();
     }
+    // No settings screen yet: scripts and agents configure the LLM pass here.
+    function setSettings(raw) {
+        if (!ready || error || !raw || typeof raw !== "object") return false;
+        workspace=Object.assign({},workspace,{settings: Settings.normalise(raw)}); changed();
+        return true;
+    }
     onCalendarSourceChanged: {
         agenda=[]; agendaDays=[]; calendarClocks=({}); calendarTimezone=""; calendarToday=today;
         if(calendarSource === "omacal") feed.reload();
@@ -79,7 +115,7 @@ Item {
         revision;
         agenda = agenda.filter(e => !e.localId);
         var rows = Logic.calendarOverlay(workspace.events, googleController.events, calendarSource);
-        var days = agendaDays.map(d => Object.assign({}, d, {events: d.events.filter(e => !e.localId)}));
+        var days = agendaDays.map(d => Object.assign({}, d, {events: d.events.filter(e => !e.localId && e.source !== "opencode")}));
         rows.forEach(function(event) {
             var start = new Date(typeof event.start === "number" ? event.start : Date.parse(event.start));
             var end = new Date(typeof event.end === "number" ? event.end : (start.getTime() + 3600000));
@@ -93,9 +129,10 @@ Item {
             if (!day) { day = {date: key, label: Qt.formatDate(start, "ddd d MMM"), events: []}; days.push(day); }
             day.events.push(row);
         });
+        days = days.map(d => Object.assign({}, d, {events: Logic.withSource(d.events, calendarSource)}));
         days.sort((a,b) => a.date.localeCompare(b.date));
         days.forEach(d => d.events.sort((a,b) => a.start_ms - b.start_ms));
-        agendaDays = days;
+        agendaDays = Logic.mergeAutomationDays(days, root.automationRows);
         agendaUpdated = Date.now();
     }
     function addEvent(title, start, end) {
@@ -135,10 +172,13 @@ Item {
         if(view === "close") { eachWindow(w => { w.commandOpen=false; w.dashboardOpen=false; w.close(); }); return; }
         notesSelection = target || "";
         eachFocusedWindow(w => {
-            w.workspacePanel.connectionsOpen=false; w.workspacePanel.insights=false; w.workspacePanel.notesOpen=false;
+            // Restore must not undo an explicitly requested pane.
+            w.workspacePanel.requestedView = view;
+            w.workspacePanel.connectionsOpen=false; w.workspacePanel.insights=false; w.workspacePanel.notesOpen=false; w.workspacePanel.coachOpen=false;
             if(view === "notes") w.workspacePanel.notesOpen=true;
             else if(view === "connections") w.workspacePanel.connectionsOpen=true;
             else if(view === "insights") w.workspacePanel.insights=true;
+            else if(view === "coach") w.workspacePanel.coachOpen=true;
             w.commandOpen=false; w.open();
         });
     }
@@ -177,7 +217,7 @@ Item {
     signal taskAdded(string title)
     function addTask(title, dueText) {
         var parsed = Dates.parseDue(title, today);
-        var due = Dates.validDay(dueText) ? dueText : parsed.due;
+        var due = Dates.parseDay(dueText, today) || parsed.due;
         if (!ready || error || !parsed.title) return;
         var stamp = Date.now();
         workspace.tasks.unshift({
@@ -191,18 +231,20 @@ Item {
             archived: false,
             archivedAt: 0,
             body: "",
+            // Tags belong to the model pass; a new title is queued for it.
             tags: [],
             source: "local",
             externalId: null
         });
         changed(true, true);
+        requestTagRefinement();
         taskAdded(parsed.title);
     }
     function findTask(id) { return workspace.tasks.find(t => t.id === id); }
     function setTaskDue(id, due) {
         var t = findTask(id);
         if (!t || !ready || error) return;
-        t.due = Dates.validDay(due) ? due : null;
+        t.due = Dates.parseDay(due, today) || null;
         t.updatedAt = Date.now();
         changed(true, true);
     }
@@ -211,6 +253,17 @@ Item {
         var text = String(title || "").trim().slice(0, 500);
         if (!t || !ready || error || !text || text === t.title) return false;
         t.title = text;
+        t.updatedAt = Date.now();
+        changed(true, true);
+        requestTagRefinement();
+        return true;
+    }
+    function setTaskBody(id, body) {
+        var t = findTask(id);
+        if (!t || !ready || error) return false;
+        var text = String(body || "").slice(0, 10000);
+        if (String(t.body || "") === text) return true;
+        t.body = text;
         t.updatedAt = Date.now();
         changed(true, true);
         return true;
@@ -316,8 +369,14 @@ Item {
         notice = "Note restored.";
     }
     function searchNotes(query, limit) {
-        return Notes.search(workspace, query || "", limit || 80);
+        return Notes.search(workspace, query || "", limit || 80, root.today);
     }
+    function setDailyNote(date, text) {
+        if (!ready || error || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return;
+        workspace.notes[date] = String(text || "");
+        changed();
+    }
+    function dailyNoteBody(date) { return workspace.notes[date] || ""; }
     // Library notes dated to a day. Used by the daily-note hub; derived, never
     // persisted, so the graph and vault remain the sources of truth.
     function notesForDay(day) { return Visual.forDay(workspace, day); }
@@ -335,6 +394,10 @@ Item {
             return JSON.stringify({ok: true, id: first});
         }
         if (cmd === "due") { root.setTaskDue(first, second); return JSON.stringify({ok: true, id: first, due: second || null}); }
+        if (cmd === "body") {
+            var saved = root.setTaskBody(first, second);
+            return JSON.stringify({ok: saved, id: first});
+        }
         if (cmd === "tags") {
             var tagged = root.setTaskTags(first, second);
             var item = root.findTask(first);
@@ -396,12 +459,14 @@ Item {
             if (!Logic.shouldAdopt(incoming, root.lastPersisted, root.ready, root.error)) return;
             try {
                 var state = Logic.parse(incoming);
+                state.settings = Settings.normalise(state.settings);
                 root.workspace = state;
                 root.lastPersisted = Logic.serialize(state);
                 root.error = "";
                 root.ready = true;
                 root.changed(false, true);
                 root.applyLocalEvents();
+                root.refreshAutomations();
             } catch (e) {
                 root.error = "Could not read saved workspace. Original file preserved.";
                 console.warn("Saturn:", e);
@@ -409,6 +474,21 @@ Item {
         }
         onLoadFailed: { if (root.storagePrepared) root.error = "Workspace file unavailable. Check " + root.dataDir; }
         onSaveFailed: { root.error = "Saving failed. Keep this workspace open and check disk space."; }
+    }
+    FileView {
+        id: uiStorage
+        path: root.storagePrepared ? root.dataDir + "/ui-state.json" : ""
+        watchChanges: false
+        atomicWrites: true
+        printErrors: false
+        onLoaded: {
+            try {
+                var parsed = JSON.parse(text());
+                root.uiState = parsed && typeof parsed === "object" ? parsed : {};
+            } catch (e) { root.uiState = {}; }
+        }
+        onLoadFailed: root.uiState = {}
+        onSaveFailed: console.warn("Saturn: could not save panel state")
     }
     FileView {
         id: feed
@@ -438,6 +518,56 @@ Item {
         onLoadFailed: { if(root.calendarSource === "omacal") { root.agenda = []; root.agendaDays = []; } }
     }
     Timer { id: saveTimer; interval: 300; onTriggered: root.flush() }
+    // OpenCode automations are derived events: pulled read-only from the local
+    // opencode.db, merged onto the agenda, never written to the workspace.
+    function refreshAutomations() {
+        if (!ready || error || automationsProcess.running) return;
+        var config = (workspace.settings && workspace.settings.automations) || {};
+        if (!config.enabled) {
+            if (root.automationRows.length) { root.automationRows = []; root.applyLocalEvents(); }
+            return;
+        }
+        automationsProcess.running = true;
+    }
+    Process {
+        id: automationsProcess
+        command: ["python3", Qt.resolvedUrl("scripts/automations_feed.py").toString().replace("file://", ""), "feed", "7", "7"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.automationRows = JSON.parse(text).rows || []; }
+                catch (e) { root.automationRows = []; }
+                root.applyLocalEvents();
+            }
+        }
+    }
+    Timer { interval: 300000; repeat: true; running: root.ready; onTriggered: root.refreshAutomations() }
+    // Task tags come from the model. Adding or renaming a task asks for a quick
+    // pass; the timer is the safety net for anything the fast path missed.
+    function requestTagRefinement() {
+        if (!ready || error) return;
+        var config = (workspace.settings && workspace.settings.llm) || {};
+        if (config.enabled === false) return;
+        tagDebounce.restart();
+    }
+    Timer { id: tagDebounce; interval: 2500; repeat: false; onTriggered: root.refineTags() }
+    function refineTags() {
+        if (!ready || error || tagProcess.running) return;
+        tagProcess.running = true;
+    }
+    Process {
+        id: tagProcess
+        command: ["python3", Qt.resolvedUrl("scripts/llm_tags.py").toString().replace("file://", ""), "run"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    var result = JSON.parse(text);
+                    if (result.status === "error") console.warn("Saturn tags:", result.reason);
+                } catch (e) {}
+            }
+        }
+        onExited: function(code) { if (code === 0) storage.reload(); }
+    }
+    Timer { interval: 900000; repeat: true; running: root.ready; onTriggered: root.refineTags() }
     property int vaultRevision: -1
     property string vaultMode: "sync"
     function vaultSync(mode) {
@@ -519,6 +649,14 @@ Item {
     function eachWindow(action) {
         for (var i = 0; i < windows.count; i++) action(windows.objectAt(i));
     }
+    function closeOtherWindows(current) {
+        eachWindow(function(panel) {
+            if (panel && panel !== current) {
+                panel.dashboardOpen = false;
+                panel.commandOpen = false;
+            }
+        });
+    }
     // Commands without a screen argument belong to the monitor the user is on,
     // not to every monitor at once.
     function focusedWindow() {
@@ -557,6 +695,13 @@ Item {
         function open(): void { root.eachFocusedWindow(w => w.open()); }
         function close(): void { root.eachWindow(w => { w.commandOpen = false; w.dashboardOpen = false; w.close(); }); }
         function dashboard(): void { root.eachFocusedWindow(w => w.openDashboard()); }
+        function coach(): void { root.showPulse("coach"); }
+        function coachSource(id: string): void {
+            root.coach.selectSource(id);
+            root.showPulse("coach");
+            // Opening restores the saved source, so the requested one wins.
+            if (root.coach.selected !== id) root.coach.selectSource(id);
+        }
         function toggle(): void { root.eachFocusedWindow(w => { if (w.commandOpen) w.commandOpen = false; else w.openCommand(); }); }
         function command(): void { root.eachFocusedWindow(w => w.openCommand()); }
         function tab(name: string): void { root.eachFocusedWindow(w => { w.workspacePanel.insights = name === "Insights"; w.open(); }); }
@@ -581,10 +726,18 @@ Item {
             var cmd = command || "get";
             if (cmd === "get") return JSON.stringify(root.workspace);
             if (cmd === "sync-status") return JSON.stringify(root.workspace.sync || {});
-            if (cmd === "tasks" || cmd === "add-task" || cmd === "complete-task" || cmd === "archive-task" || cmd === "restore-task" || cmd === "set-due" || cmd === "set-tags") {
+            if (cmd === "settings") return JSON.stringify(root.workspace.settings || {});
+            if (cmd === "settings-set") {
+                var parsed = null;
+                try { parsed = JSON.parse(a || "{}"); } catch (e) { return JSON.stringify({ok: false, error: "Invalid settings JSON"}); }
+                var saved = root.setSettings(parsed);
+                root.recordAgentAction(cmd);
+                return JSON.stringify({ok: saved, settings: root.workspace.settings});
+            }
+            if (cmd === "tasks" || cmd === "add-task" || cmd === "complete-task" || cmd === "archive-task" || cmd === "restore-task" || cmd === "set-due" || cmd === "set-body" || cmd === "set-tags") {
                 var tmap = {"tasks": a || "list", "add-task": "add", "complete-task": "complete",
                             "archive-task": "archive", "restore-task": "restore", "set-due": "due",
-                            "set-tags": "tags"};
+                            "set-body": "body", "set-tags": "tags"};
                 var target = tmap[cmd] || "list";
                 var taskArgs = cmd === "tasks" ? [b, c] : [a, b];
                 var result = root.tasksCommand(target, taskArgs[0] || "", taskArgs[1] || "");
