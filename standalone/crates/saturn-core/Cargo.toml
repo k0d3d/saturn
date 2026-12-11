@@ -3,6 +3,7 @@ name = "saturn-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Saturn workspace core and JSON-RPC daemon"
 
 [[bin]]
 name = "saturn-core"

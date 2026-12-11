@@ -118,11 +118,19 @@ saturn-core call tasks.list
 
 ## Packaging
 
-Planned: a `.deb` (primary) built from the release binaries, a `.desktop` file,
-AppStream metainfo and the icons under `io.github.k0d3d.Saturn`; an Arch
-`PKGBUILD` as the secondary target. No Flatpak. Not wired up yet.
+The `.deb` is built from the release binaries with cargo-deb:
+
+```sh
+cargo build --release --workspace
+cargo install cargo-deb          # once
+cargo deb -p saturn-gtk --no-build
+```
+
+Metadata lives in `crates/saturn-gtk/Cargo.toml`; the desktop entry, AppStream
+metainfo and icon are in `packaging/`. CI builds and uploads the `.deb`.
+`packaging/PKGBUILD` is the secondary Arch target. No Flatpak.
 
 ## License
 
-GPL-3.0-or-later for the standalone app. The Omarchy plugin remains
-`UNLICENSED` for now; see the root `README.md`.
+GPL-3.0-or-later for the standalone app; see `LICENSE`. The Omarchy plugin
+remains `UNLICENSED` for now; see the root `README.md`.

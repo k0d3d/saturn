@@ -161,22 +161,23 @@ file locking and atomic writes; task add/toggle/archive/edit/due; note create
 and edit; local event listing; focus start/stop; settings get/set; a socket
 server with change notifications; and a GTK Tasks/Notes/Events/Focus window.
 
-What is not built yet: .deb packaging, tray and global hotkey, live event
-subscription in the GTK view, graph/insights, and the Omarchy plugin migration
-to the socket.
+What is not built yet: tray and global hotkey, live event subscription in the
+GTK view, graph/insights, and the Omarchy plugin migration to the socket. The
+`.deb` recipe is wired and built in CI.
 
 ## Packaging
 
 ### Ubuntu `.deb` (primary)
 
-- `cargo-deb` (or a small `debian/` directory) built from the release
-  binaries.
-- Runtime dependencies: `libgtk-4-1`, `libadwaita-1-0`, `glib2.0-0` (adjust to
-  the target LTS).
-- Ship `saturn` (GTK view), `saturn-core`, a `.desktop` file, an AppStream
-  metainfo file and the icons under `io.github.k0d3d.Saturn`.
+- `cargo-deb` metadata in `standalone/crates/saturn-gtk/Cargo.toml`; built from
+  the release binaries with `cargo deb -p saturn-gtk --no-build`.
+- Runtime dependencies: `libc6`, `libgtk-4-1`, `libadwaita-1-0`,
+  `libglib2.0-0t64` (adjust to the target LTS).
+- Ships `saturn` (GTK view), `saturn-core`, the desktop entry, AppStream
+  metainfo and the icon under `io.github.k0d3d.Saturn` (`standalone/packaging/`).
 - Expected package size: **~1–3 MB** (binary + assets), with GTK shared from
   the system.
+- CI builds and uploads the `.deb` as the `saturn-deb` artifact.
 
 ### Arch (secondary)
 

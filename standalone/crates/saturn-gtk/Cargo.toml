@@ -3,6 +3,7 @@ name = "saturn-gtk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Local-first tasks, notes, events and focus (GTK view)"
 
 [[bin]]
 name = "saturn"
@@ -14,3 +15,24 @@ libadwaita = { version = "0.9", features = ["v1_5", "gtk_v4_10"] }
 serde_json.workspace = true
 chrono.workspace = true
 saturn-core = { path = "../saturn-core" }
+
+# Build both binaries first (cargo build --workspace --release) and package
+# with `cargo deb -p saturn-gtk --no-build`.
+[package.metadata.deb]
+name = "saturn"
+maintainer = "k0d3d <michael.rhema@gmail.com>"
+copyright = "2026, k0d3d. GPL-3.0-or-later; see /usr/share/doc/saturn/LICENSE"
+section = "utils"
+priority = "optional"
+depends = "libc6, libgtk-4-1, libadwaita-1-0, libglib2.0-0t64 | libglib2.0-0"
+extended-description = """\
+A local-first workspace for tasks, notes, events and focus. The core owns the
+workspace file; this package ships the GTK view and the core daemon."""
+assets = [
+  ["../../target/release/saturn", "usr/bin/saturn", "755"],
+  ["../../target/release/saturn-core", "usr/bin/saturn-core", "755"],
+  ["../../packaging/io.github.k0d3d.Saturn.desktop", "usr/share/applications/io.github.k0d3d.Saturn.desktop", "644"],
+  ["../../packaging/io.github.k0d3d.Saturn.metainfo.xml", "usr/share/metainfo/io.github.k0d3d.Saturn.metainfo.xml", "644"],
+  ["../../packaging/io.github.k0d3d.Saturn.svg", "usr/share/icons/hicolor/scalable/apps/io.github.k0d3d.Saturn.svg", "644"],
+  ["../../LICENSE", "usr/share/doc/saturn/LICENSE", "644"],
+]

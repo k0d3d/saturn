@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.k0d3d.Saturn</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Saturn</name>
+  <summary>Local-first tasks, notes, events and focus</summary>
+  <developer id="io.github.k0d3d">
+    <name>k0d3d</name>
+  </developer>
+  <launchable type="desktop-id">io.github.k0d3d.Saturn.desktop</launchable>
+  <url type="homepage">https://saturn.vercel.app/</url>
+  <description>
+    <p>
+      Saturn is a local-first workspace for tasks, notes, events and focus.
+      Everything is stored on this machine in a single workspace file.
+    </p>
+    <p>
+      This is the standalone app. Mail, calendar sync, vault sync and AI tags
+      stay in the Omarchy plugin.
+    </p>
+  </description>
+  <categories>
+    <category>Office</category>
+    <category>ProjectManagement</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-11"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
