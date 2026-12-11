@@ -24,6 +24,20 @@ jobs:
           path: |
             dist/saturn-*.tar.gz
             dist/SHA256SUMS
+  standalone:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GTK dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+      - name: Test the core and view
+        working-directory: standalone
+        run: cargo test --workspace
+      - name: Build release binaries
+        working-directory: standalone
+        run: cargo build --workspace --release
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: check

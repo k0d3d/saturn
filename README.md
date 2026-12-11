@@ -4,7 +4,7 @@
 
 [Website & interactive preview](https://saturn.vercel.app/) · [Visual language](UX.md) · [Releases](https://github.com/k0d3d/saturn/releases) · [Report an issue](https://github.com/k0d3d/saturn/issues)
 
-Saturn runs inside Omarchy's Quickshell desktop. Click its bar icon for the full workspace. It follows your current theme. An application-menu launcher opens the same native workspace. This is an Omarchy Linux plugin, not an Electron wrapper or a cross-platform standalone app.
+Saturn runs inside Omarchy's Quickshell desktop. Click its bar icon for the full workspace. It follows your current theme. An application-menu launcher opens the same native workspace. This is an Omarchy Linux plugin, not an Electron wrapper. A standalone GTK app for other desktops is in progress; see [STANDALONE.md](STANDALONE.md).
 
 Saturn is inspired by and forked from **Oma Pulse** (formerly **Oma Owl**), the original local-first Omarchy workspace by Kosta Hantzis. The workspace concept and migration path come from that project; Saturn is now maintained independently under the `k0d3d.saturn` id.
 
@@ -45,6 +45,19 @@ Bind `saturn command` in your Hyprland bindings using a key you choose. Existing
 
 On this workstation, **Super+Alt+N** opens the full dashboard. Its binding is
 `o.bind("SUPER + ALT + N", "Saturn full dashboard", "saturn dashboard")`.
+
+## Standalone app
+
+A standalone app is being built for desktops that are not Omarchy, starting
+with Ubuntu. It shares the local workspace format with the plugin but not the
+UI: a Rust core daemon over a local JSON-RPC socket, with GTK4 + libadwaita on
+Linux, WinUI 3 on Windows and SwiftUI on macOS later. It has no Qt, no Python
+and no webview. Mail, calendar sync, vault sync and AI tags stay in the
+Omarchy plugin and are not part of the first standalone release.
+
+The first slice (tasks, notes, local events, focus) lives in
+[`standalone/`](standalone/README.md). The architecture, API, packaging
+(`.deb` first) and scope are recorded in [STANDALONE.md](STANDALONE.md).
 
 ## Credit: Oma Pulse / Oma Owl
 
@@ -281,4 +294,4 @@ omarchy plugin validate .
 
 ## License and credits
 
-Publicly viewable source; no open-source license is granted at this time (`UNLICENSED`), following Oma Beats' distribution model. Barlow is used under the included SIL Open Font License. Saturn is inspired by and forked from Oma Pulse (formerly Oma Owl); the wider workspace concept was also inspired by NotchOwl. Saturn is an independent project, not affiliated with Omarchy or its connected services.
+Publicly viewable source; the Omarchy plugin has no open-source license granted at this time (`UNLICENSED`), following Oma Beats' distribution model. The standalone app is planned as `GPL-3.0-or-later`, with the core under `LGPL-3.0-or-later` if it is published as a reusable library; see [STANDALONE.md](STANDALONE.md). Barlow is used under the included SIL Open Font License. Saturn is inspired by and forked from Oma Pulse (formerly Oma Owl); the wider workspace concept was also inspired by NotchOwl. Saturn is an independent project, not affiliated with Omarchy or its connected services.

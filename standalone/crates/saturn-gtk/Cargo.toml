@@ -1,0 +1,16 @@
+[package]
+name = "saturn-gtk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "saturn"
+path = "src/main.rs"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_10"] }
+libadwaita = { version = "0.9", features = ["v1_5", "gtk_v4_10"] }
+serde_json.workspace = true
+chrono.workspace = true
+saturn-core = { path = "../saturn-core" }

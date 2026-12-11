@@ -1,0 +1,128 @@
+# Saturn standalone
+
+The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
+versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
+no webview.
+
+Status: **v0.1 skeleton.** Tasks, notes, local events and focus work end to
+end. Mail, calendar sync, vault sync and AI tags are deliberately absent; they
+stay in the Omarchy plugin.
+
+## Layout
+
+```
+standalone/
+  Cargo.toml                 workspace
+  crates/saturn-core/        model, store, JSON-RPC server, CLI
+  crates/saturn-gtk/         GTK4 + libadwaita view (binary: saturn)
+```
+
+The core reads and writes the same `$XDG_DATA_HOME/saturn/workspace.json`
+(schema 2) as the plugin, so both see the same tasks and notes. Unknown fields
+are preserved on a round trip.
+
+## Build
+
+Ubuntu/Debian:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
+```
+
+Arch:
+
+```sh
+sudo pacman -S base-devel pkg-config gtk4 libadwaita
+```
+
+Then:
+
+```sh
+cd standalone
+cargo build --release
+cargo test
+```
+
+Binaries: `target/release/saturn-core` and `target/release/saturn`.
+
+## Run
+
+```sh
+./target/release/saturn-core serve     # one process, one writer
+./target/release/saturn                # the GTK view, spawns the core if needed
+```
+
+The view calls `socket_path()` and starts `saturn-core` from its own directory
+when nothing is listening. The socket is
+`$XDG_RUNTIME_DIR/saturn/core.sock` with mode `0600`.
+
+For development, keep the standalone app away from the live plugin data:
+
+```sh
+export XDG_DATA_HOME="$PWD/.dev/data"
+export XDG_RUNTIME_DIR="$PWD/.dev/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+cargo run -p saturn-core -- serve
+cargo run -p saturn-gtk
+```
+
+## API
+
+JSON-RPC 2.0, one object per line. Requests carry an `id`; responses echo it.
+Mutations broadcast a notification to every connected view.
+
+| Method | Params | Result |
+|---|---|---|
+| `ping` | — | `{pong, version, schema}` |
+| `workspace.get` | — | the whole workspace document |
+| `tasks.list` | — | `{tasks}` (all, including done and archived) |
+| `tasks.open` | — | `{tasks}` (open only) |
+| `tasks.get` | `{id}` | `{task}` |
+| `tasks.add` | `{title, due?}` | `{task}` |
+| `tasks.set` | `{id, title?, body?, tags?, due?}` | `{task}`; `due: ""` clears |
+| `tasks.toggle` | `{id}` | `{task}` |
+| `tasks.archive` | `{id}` | `{task}` |
+| `tasks.restore` | `{id}` | `{task}` |
+| `notes.list` | — | `{daily, library}` |
+| `notes.save` | `{id?, title, body, date?, tags?, pinned?}` | `{note}` |
+| `notes.daily` | `{date, body}` | `{ok}`; empty body removes the day |
+| `events.list` | — | `{events}` (local, not archived, by start) |
+| `focus.get` | — | `{focus}` |
+| `focus.start` | `{title?, duration?}` | `{focus}` |
+| `focus.stop` | — | `{focus}` |
+| `focus.update` | `{elapsed?, running?}` | `{focus}` |
+| `settings.get` | — | `{settings}` |
+| `settings.set` | `{patch}` | `{settings}`; recursive merge |
+
+Events: `tasks.changed`, `notes.changed`, `events.changed`, `focus.changed`,
+`settings.changed`, each as
+`{"jsonrpc":"2.0","method":"tasks.changed","params":{}}`.
+
+CLI for debugging:
+
+```sh
+saturn-core status
+saturn-core call tasks.add '{"title":"From the shell"}'
+saturn-core call tasks.list
+```
+
+## Compatibility
+
+- `workspace.json` schema 2, same defaults as the plugin (`initialize.fresh()`).
+- Unknown top-level keys and unknown task/note/event fields survive.
+- An unknown schema version is refused without touching the file.
+- The core takes a file lock and writes atomically (`0600`, temp + rename).
+  The plugin does not share that lock yet; until it becomes an RPC client,
+  avoid running both writers on the same workspace.
+
+## Packaging
+
+Planned: a `.deb` (primary) built from the release binaries, a `.desktop` file,
+AppStream metainfo and the icons under `io.github.k0d3d.Saturn`; an Arch
+`PKGBUILD` as the secondary target. No Flatpak. Not wired up yet.
+
+## License
+
+GPL-3.0-or-later for the standalone app. The Omarchy plugin remains
+`UNLICENSED` for now; see the root `README.md`.

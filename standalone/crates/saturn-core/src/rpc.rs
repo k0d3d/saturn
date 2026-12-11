@@ -1,0 +1,526 @@
+//! JSON-RPC 2.0 over a local socket, with change notifications.
+
+use crate::model::{Note, Task, now_ms, parse_due};
+use crate::store::{CoreError, Store};
+use chrono::Local;
+use serde_json::{Map, Value, json};
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub response: Option<Value>,
+    pub events: Vec<&'static str>,
+}
+
+#[derive(Clone)]
+pub struct Rpc {
+    store: Store,
+}
+
+impl Rpc {
+    pub fn new(store: Store) -> Self {
+        Self { store }
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn handle_line(&self, line: &str) -> Outcome {
+        let request: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(error) => {
+                return Outcome {
+                    response: Some(failure(Value::Null, -32700, &error.to_string())),
+                    events: Vec::new(),
+                };
+            }
+        };
+        self.handle(request)
+    }
+
+    pub fn handle(&self, request: Value) -> Outcome {
+        let id = request.get("id").cloned();
+        if id.is_none() {
+            // Notifications are accepted but produce no reply.
+            return Outcome::default();
+        }
+        let id = id.unwrap_or(Value::Null);
+        let method = match request.get("method").and_then(Value::as_str) {
+            Some(method) => method,
+            None => {
+                return Outcome {
+                    response: Some(failure(id.clone(), -32600, "Missing method")),
+                    events: Vec::new(),
+                };
+            }
+        };
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        match self.call(method, &params) {
+            Ok((result, events)) => Outcome {
+                response: Some(success(id, result)),
+                events,
+            },
+            Err(error) => Outcome {
+                response: Some(failure(id, error.code(), &error.to_string())),
+                events: Vec::new(),
+            },
+        }
+    }
+
+    fn call(&self, method: &str, params: &Value) -> Result<(Value, Vec<&'static str>), CoreError> {
+        let object = params_object(params)?;
+        match method {
+            "ping" => Ok((
+                json!({"pong": true, "version": env!("CARGO_PKG_VERSION"), "schema": 2}),
+                Vec::new(),
+            )),
+            "workspace.get" => {
+                let workspace = self.store.read()?;
+                Ok((serde_json::to_value(workspace)?, Vec::new()))
+            }
+            "tasks.list" => {
+                let workspace = self.store.read()?;
+                Ok((json!({"tasks": workspace.tasks}), Vec::new()))
+            }
+            "tasks.open" => {
+                let workspace = self.store.read()?;
+                Ok((json!({"tasks": workspace.open_tasks()}), Vec::new()))
+            }
+            "tasks.add" => {
+                let title = required_string(object, "title")?;
+                if title.trim().is_empty() {
+                    return Err(CoreError::invalid("A task needs a title"));
+                }
+                let due = optional_due(object)?;
+                let task = self
+                    .store
+                    .mutate(|workspace| Ok(workspace.add_task(&title, due.clone()).clone()))?;
+                Ok((json!({"task": task}), vec!["tasks.changed"]))
+            }
+            "tasks.set" => {
+                let id = required_string(object, "id")?;
+                let due = optional_due(object)?;
+                let task = self.store.mutate(|workspace| {
+                    let task = workspace
+                        .task_mut(&id)
+                        .ok_or_else(|| CoreError::app("No such task"))?;
+                    if let Some(title) = object.get("title").and_then(Value::as_str) {
+                        if title.trim().is_empty() {
+                            return Err(CoreError::invalid("A task needs a title"));
+                        }
+                        task.title = title.trim().to_string();
+                    }
+                    if let Some(body) = object.get("body").and_then(Value::as_str) {
+                        task.body = body.to_string();
+                    }
+                    if let Some(tags) = object.get("tags") {
+                        task.tags = clean_tags(tags);
+                    }
+                    if object.contains_key("due") {
+                        task.due = due.clone();
+                    }
+                    task.updated_at = now_ms();
+                    Ok(task.clone())
+                })?;
+                Ok((json!({"task": task}), vec!["tasks.changed"]))
+            }
+            "tasks.get" => {
+                let id = required_string(object, "id")?;
+                let workspace = self.store.read()?;
+                let task = workspace
+                    .task(&id)
+                    .cloned()
+                    .ok_or_else(|| CoreError::app("No such task"))?;
+                Ok((json!({"task": task}), Vec::new()))
+            }
+            "tasks.toggle" => {
+                let id = required_string(object, "id")?;
+                let task = self.store.mutate(|workspace| {
+                    workspace
+                        .toggle_task(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such task"))
+                })?;
+                Ok((json!({"task": task}), vec!["tasks.changed"]))
+            }
+            "tasks.archive" => {
+                let id = required_string(object, "id")?;
+                let task = self.store.mutate(|workspace| {
+                    workspace
+                        .archive_task(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such task"))
+                })?;
+                Ok((json!({"task": task}), vec!["tasks.changed"]))
+            }
+            "tasks.restore" => {
+                let id = required_string(object, "id")?;
+                let task = self.store.mutate(|workspace| {
+                    workspace
+                        .restore_task(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such task"))
+                })?;
+                Ok((json!({"task": task}), vec!["tasks.changed"]))
+            }
+            "notes.list" => {
+                let workspace = self.store.read()?;
+                Ok((
+                    json!({"daily": workspace.notes, "library": workspace.notes_v2}),
+                    Vec::new(),
+                ))
+            }
+            "notes.save" => {
+                let title = required_string(object, "title")?;
+                let body = object
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let date = object
+                    .get("date")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let pinned = object.get("pinned").and_then(Value::as_bool);
+                let note = self.store.mutate(|workspace| {
+                    if let Some(id) = object.get("id").and_then(Value::as_str) {
+                        let note = workspace
+                            .note_mut(id)
+                            .ok_or_else(|| CoreError::app("No such note"))?;
+                        note.title = title.trim().to_string();
+                        note.body = body.clone();
+                        if object.contains_key("date") {
+                            note.date = date.clone();
+                        }
+                        if let Some(pinned) = pinned {
+                            note.pinned = pinned;
+                        }
+                        if let Some(tags) = object.get("tags") {
+                            note.tags = clean_tags(tags);
+                        }
+                        note.updated_at = now_ms();
+                        return Ok(note.clone());
+                    }
+                    let mut note = Note::new(title.trim(), body.clone());
+                    note.date = date;
+                    if let Some(pinned) = pinned {
+                        note.pinned = pinned;
+                    }
+                    if let Some(tags) = object.get("tags") {
+                        note.tags = clean_tags(tags);
+                    }
+                    workspace.notes_v2.insert(0, note);
+                    Ok(workspace.notes_v2[0].clone())
+                })?;
+                Ok((json!({"note": note}), vec!["notes.changed"]))
+            }
+            "notes.daily" => {
+                let date = required_string(object, "date")?;
+                let body = object
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                self.store.mutate(|workspace| {
+                    if body.trim().is_empty() {
+                        workspace.notes.remove(&date);
+                    } else {
+                        workspace.notes.insert(date.clone(), body.clone());
+                    }
+                    Ok(())
+                })?;
+                Ok((json!({"ok": true}), vec!["notes.changed"]))
+            }
+            "events.list" => {
+                let workspace = self.store.read()?;
+                Ok((json!({"events": workspace.upcoming_events()}), Vec::new()))
+            }
+            "focus.get" => {
+                let workspace = self.store.read()?;
+                Ok((json!({"focus": workspace.focus}), Vec::new()))
+            }
+            "focus.start" => {
+                let title = object
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Open focus")
+                    .to_string();
+                let duration = object
+                    .get("duration")
+                    .and_then(Value::as_i64)
+                    .filter(|value| *value > 0)
+                    .unwrap_or(1500);
+                let focus = self.store.mutate(|workspace| {
+                    workspace.focus.title = title.clone();
+                    workspace.focus.duration = duration;
+                    workspace.focus.elapsed = 0.0;
+                    workspace.focus.running = true;
+                    Ok(workspace.focus.clone())
+                })?;
+                Ok((json!({"focus": focus}), vec!["focus.changed"]))
+            }
+            "focus.stop" => {
+                let focus = self.store.mutate(|workspace| {
+                    workspace.focus.running = false;
+                    Ok(workspace.focus.clone())
+                })?;
+                Ok((json!({"focus": focus}), vec!["focus.changed"]))
+            }
+            "focus.update" => {
+                let elapsed = object.get("elapsed").and_then(Value::as_f64);
+                let running = object.get("running").and_then(Value::as_bool);
+                let focus = self.store.mutate(|workspace| {
+                    if let Some(elapsed) = elapsed {
+                        workspace.focus.elapsed = elapsed.max(0.0);
+                    }
+                    if let Some(running) = running {
+                        workspace.focus.running = running;
+                    }
+                    Ok(workspace.focus.clone())
+                })?;
+                Ok((json!({"focus": focus}), vec!["focus.changed"]))
+            }
+            "settings.get" => {
+                let workspace = self.store.read()?;
+                Ok((json!({"settings": workspace.settings}), Vec::new()))
+            }
+            "settings.set" => {
+                let patch = object
+                    .get("patch")
+                    .ok_or_else(|| CoreError::invalid("Missing patch"))?
+                    .clone();
+                if !patch.is_object() {
+                    return Err(CoreError::invalid("The patch must be an object"));
+                }
+                let settings = self.store.mutate(|workspace| {
+                    merge_object(&mut workspace.settings, &patch);
+                    Ok(workspace.settings.clone())
+                })?;
+                Ok((json!({"settings": settings}), vec!["settings.changed"]))
+            }
+            _ => Err(CoreError::App {
+                code: -32601,
+                message: format!("Unknown method: {method}"),
+            }),
+        }
+    }
+}
+
+fn params_object(params: &Value) -> Result<&Map<String, Value>, CoreError> {
+    static EMPTY: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
+    match params {
+        Value::Object(map) => Ok(map),
+        Value::Null => Ok(EMPTY.get_or_init(Map::new)),
+        _ => Err(CoreError::invalid("Params must be an object")),
+    }
+}
+
+fn required_string(object: &Map<String, Value>, key: &str) -> Result<String, CoreError> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| CoreError::invalid(format!("Missing {key}")))
+}
+
+fn optional_due(object: &Map<String, Value>) -> Result<Option<String>, CoreError> {
+    match object.get("due") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            parse_due(value, Local::now().date_naive()).map_err(CoreError::invalid)
+        }
+        Some(_) => Err(CoreError::invalid("due must be a string")),
+    }
+}
+
+fn clean_tags(value: &Value) -> Vec<String> {
+    let raw: Vec<String> = match value {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Value::String(text) => text
+            .split(|character: char| {
+                character == ',' || character == ';' || character.is_whitespace()
+            })
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut tags = Vec::new();
+    for item in raw {
+        let tag = item.trim().trim_start_matches('#').to_lowercase();
+        if tag.is_empty() || tag.len() > 32 || tags.contains(&tag) {
+            continue;
+        }
+        tags.push(tag);
+        if tags.len() == 12 {
+            break;
+        }
+    }
+    tags
+}
+
+fn merge_object(target: &mut Value, patch: &Value) {
+    if !target.is_object() || !patch.is_object() {
+        *target = patch.clone();
+        return;
+    }
+    let target = target.as_object_mut().unwrap();
+    if let Some(patch) = patch.as_object() {
+        for (key, value) in patch {
+            if value.is_object() && target.get(key).is_some_and(Value::is_object) {
+                merge_object(target.get_mut(key).unwrap(), value);
+            } else {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn success(id: Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn failure(id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// A resolved task for callers that only want the fields the UI shows.
+pub fn task_summary(task: &Task) -> Value {
+    json!({
+        "id": task.id,
+        "title": task.title,
+        "done": task.done,
+        "due": task.due,
+        "tags": task.tags,
+        "body": task.body,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use std::fs;
+
+    fn rpc(name: &str) -> Rpc {
+        let dir =
+            std::env::temp_dir().join(format!("saturn-rpc-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Rpc::new(Store::at(dir))
+    }
+
+    fn call(rpc: &Rpc, method: &str, params: Value) -> Value {
+        let outcome = rpc.handle(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params
+        }));
+        outcome.response.expect("a response")
+    }
+
+    #[test]
+    fn adding_a_task_returns_it_and_announces_the_change() {
+        let rpc = rpc("add");
+        let outcome = rpc.handle(json!({
+            "jsonrpc": "2.0", "id": 7, "method": "tasks.add",
+            "params": {"title": "Wire the core", "due": "tomorrow"}
+        }));
+        let response = outcome.response.unwrap();
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["result"]["task"]["title"], "Wire the core");
+        assert!(response["result"]["task"]["due"].is_string());
+        assert_eq!(outcome.events, vec!["tasks.changed"]);
+    }
+
+    #[test]
+    fn listing_returns_the_persisted_task() {
+        let rpc = rpc("list");
+        call(&rpc, "tasks.add", json!({"title": "One"}));
+        call(&rpc, "tasks.add", json!({"title": "Two"}));
+        let response = call(&rpc, "tasks.list", json!({}));
+        assert_eq!(response["result"]["tasks"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn toggling_and_archiving_round_trip() {
+        let rpc = rpc("toggle");
+        let response = call(&rpc, "tasks.add", json!({"title": "Toggle me"}));
+        let id = response["result"]["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let response = call(&rpc, "tasks.toggle", json!({"id": id}));
+        assert_eq!(response["result"]["task"]["done"], true);
+        let response = call(&rpc, "tasks.archive", json!({"id": id}));
+        assert_eq!(response["result"]["task"]["archived"], true);
+        let response = call(&rpc, "tasks.open", json!({}));
+        assert!(response["result"]["tasks"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_are_created_and_updated() {
+        let rpc = rpc("notes");
+        let response = call(
+            &rpc,
+            "notes.save",
+            json!({"title": "First", "body": "Hello", "pinned": true}),
+        );
+        let id = response["result"]["note"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(response["result"]["note"]["pinned"], true);
+        let response = call(
+            &rpc,
+            "notes.save",
+            json!({"id": id, "title": "First", "body": "Changed"}),
+        );
+        assert_eq!(response["result"]["note"]["body"], "Changed");
+        let response = call(&rpc, "notes.list", json!({}));
+        assert_eq!(response["result"]["library"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn settings_patches_merge_instead_of_replacing() {
+        let rpc = rpc("settings");
+        call(
+            &rpc,
+            "settings.set",
+            json!({"patch": {"llm": {"model": "local/test"}}}),
+        );
+        let response = call(&rpc, "settings.get", json!({}));
+        assert_eq!(response["result"]["settings"]["llm"]["model"], "local/test");
+        assert_eq!(response["result"]["settings"]["llm"]["batch"], 20);
+        assert_eq!(
+            response["result"]["settings"]["automations"]["enabled"],
+            true
+        );
+    }
+
+    #[test]
+    fn an_unknown_method_is_an_rpc_error() {
+        let rpc = rpc("unknown");
+        let response = call(&rpc, "nope", json!({}));
+        assert_eq!(response["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_missing_due_date_is_cleared() {
+        let rpc = rpc("due");
+        let response = call(
+            &rpc,
+            "tasks.add",
+            json!({"title": "Due", "due": "tomorrow"}),
+        );
+        let id = response["result"]["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let response = call(&rpc, "tasks.set", json!({"id": id, "due": ""}));
+        assert!(response["result"]["task"]["due"].is_null());
+    }
+}
