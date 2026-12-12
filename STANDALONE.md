@@ -173,7 +173,7 @@ development packages.
 Coach is ported into the core: SQLite `coach.sqlite` with the plugin schema,
 YouTube caption import via `yt-dlp`, PDF/TXT/Markdown books, resumable section
 review through `opencode`, guidance with Keep/Dismiss, a grounded conversation,
-and a Kept shelf. The GTK Coach window adds inline `GtkVideo` playback when a
+and a Kept shelf. The GTK Coach pane, inside the same window as the workspace, adds inline `GtkVideo` playback when a
 stream resolves, an Open-on-YouTube fallback, and a source shelf. The app also
 has a StatusNotifierItem tray, `saturn toggle` / `quit`, and a live socket
 subscription that refreshes tasks, events, focus and the library when another

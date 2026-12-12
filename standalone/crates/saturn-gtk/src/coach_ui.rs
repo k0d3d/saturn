@@ -11,8 +11,10 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-struct CoachUi {
-    window: gtk::Window,
+pub struct CoachUi {
+    pane: gtk::Box,
+    parent: gtk::Window,
+    on_close: Rc<dyn Fn()>,
     client: RpcClient,
     shelf: gtk::ListBox,
     kept: gtk::ListBox,
@@ -43,22 +45,14 @@ struct CoachUi {
     busy: Cell<bool>,
 }
 
-pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
-    let window = gtk::Window::builder()
-        .title("Saturn Coach")
-        .default_width(1500)
-        .default_height(900)
-        .decorated(false)
-        .transient_for(parent)
-        .build();
-    window.add_css_class("dialog");
-    window.set_hide_on_close(true);
+pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) -> Rc<CoachUi> {
+    let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pane.add_css_class("dialog");
+    pane.add_css_class("coach-pane");
+    pane.set_vexpand(true);
 
     let close = gtk::Button::with_label("×");
     close.add_css_class("window-close");
-    let header_title = gtk::Label::new(Some("Coach"));
-    header_title.add_css_class("brand-title");
-    header_title.set_xalign(0.0);
     let status = gtk::Label::new(Some("Ready"));
     status.add_css_class("card-count");
     let spinner = gtk::Spinner::new();
@@ -76,7 +70,6 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     header.set_margin_bottom(8);
     header.set_margin_start(22);
     header.set_margin_end(16);
-    header.append(&header_title);
     header.append(&status);
     header.append(&spinner);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -86,8 +79,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     header.append(&analyse);
     header.append(&pause);
     header.append(&close);
-    let handle = gtk::WindowHandle::new();
-    handle.set_child(Some(&header));
+    pane.append(&header);
 
     // Source shelf.
     let sources_tab = gtk::ToggleButton::with_label("Sources");
@@ -212,13 +204,14 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     outer.set_vexpand(true);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("saturn-root");
-    root.append(&handle);
     root.append(&outer);
     root.append(&progress);
-    window.set_child(Some(&root));
+    pane.append(&root);
 
     let ui = Rc::new(CoachUi {
-        window: window.clone(),
+        pane: pane.clone(),
+        parent: parent.clone(),
+        on_close,
         client,
         shelf,
         kept,
@@ -336,32 +329,14 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
         ui.ask.clone().connect_activate(move |entry| ui.ask(entry));
     }
     {
-        let window = window.clone();
-        close.connect_clicked(move |_| {
-            state::set("coach_open", serde_json::json!(false));
-            window.set_visible(false);
-        });
-    }
-    {
-        let window_for_escape = window.clone();
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gtk::gdk::Key::Escape {
-                state::set("coach_open", serde_json::json!(false));
-                window_for_escape.set_visible(false);
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        window.add_controller(keys);
+        let on_close = Rc::clone(&ui.on_close);
+        close.connect_clicked(move |_| on_close());
     }
 
     {
         let ui = Rc::clone(&ui);
         glib::timeout_add_seconds_local(2, move || {
-            if ui.window.is_visible() {
+            if ui.pane.is_visible() {
                 ui.refresh_shelf();
                 ui.refresh_status();
             }
@@ -379,14 +354,22 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
         right_stack.set_visible_child_name("conversation");
         moments_tab.set_active(false);
     }
-    ui.refresh_shelf();
-    ui.refresh_kept();
-    ui.refresh_status();
-    if let Some(id) = state::get_string("coach_source") {
-        ui.select(&id);
+    ui
+}
+
+impl CoachUi {
+    pub fn pane(&self) -> &gtk::Box {
+        &self.pane
     }
-    window.present();
-    window
+
+    pub fn refresh(self: &Rc<Self>) {
+        self.refresh_shelf();
+        self.refresh_kept();
+        self.refresh_status();
+        if let Some(id) = state::get_string("coach_source") {
+            self.select(&id);
+        }
+    }
 }
 
 fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -515,6 +498,14 @@ impl CoachUi {
         };
         *self.selected.borrow_mut() = Some(id.to_string());
         state::set_str("coach_source", id);
+        for index in 0..self.shelf.observe_children().n_items() {
+            if let Some(row) = self.shelf.row_at_index(index as i32) {
+                if row.widget_name().as_str() == id {
+                    self.shelf.select_row(Some(&row));
+                    break;
+                }
+            }
+        }
         *self.detail.borrow_mut() = detail;
         *self.revision.borrow_mut() = String::new();
         let saved_active = state::get_string("coach_active_moment");
@@ -906,7 +897,7 @@ impl CoachUi {
             .title("Add a source")
             .default_width(620)
             .default_height(300)
-            .transient_for(&self.window)
+            .transient_for(&self.parent)
             .modal(true)
             .build();
         dialog.add_css_class("dialog");

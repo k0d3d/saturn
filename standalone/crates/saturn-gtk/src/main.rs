@@ -92,7 +92,10 @@ struct App {
     focus_click: gtk::GestureClick,
     library_list: gtk::ListBox,
     library_count: gtk::Label,
-    coach_window: RefCell<Option<gtk::Window>>,
+    view_stack: gtk::Stack,
+    workspace_button: gtk::Button,
+    coach_button: gtk::Button,
+    coach: RefCell<Option<Rc<coach_ui::CoachUi>>>,
     hold: RefCell<Option<gtk::gio::ApplicationHoldGuard>>,
     window_visible: Cell<bool>,
     status_left: gtk::Label,
@@ -587,15 +590,21 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     status.set_margin_end(24);
     let status_left = label("Local workspace", "status");
     status_left.set_hexpand(true);
-    let status_right = label("v0.1 · local only", "status");
+    let status_right = label(
+        &format!("v{} · local only", env!("CARGO_PKG_VERSION")),
+        "status",
+    );
     status_right.set_halign(gtk::Align::End);
     status.append(&status_left);
     status.append(&status_right);
 
+    let view_stack = gtk::Stack::new();
+    view_stack.set_vexpand(true);
+    view_stack.add_named(&grid, Some("workspace"));
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("saturn-root");
     root.append(&handle);
-    root.append(&grid);
+    root.append(&view_stack);
     root.append(&status);
     let toast = adw::ToastOverlay::new();
     toast.set_child(Some(&root));
@@ -658,7 +667,14 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         focus_click,
         library_list,
         library_count,
-        coach_window: RefCell::new(None),
+        view_stack,
+        workspace_button: workspace.clone(),
+        coach_button: nav_buttons
+            .iter()
+            .find(|(name, _)| *name == "Coach")
+            .map(|(_, button)| button.clone())
+            .unwrap_or_else(|| workspace.clone()),
+        coach: RefCell::new(None),
         hold: RefCell::new(Some(hold)),
         window_visible: Cell::new(true),
         status_left,
@@ -706,14 +722,31 @@ impl App {
         self.window.present();
     }
 
-    fn open_coach(self: &Rc<Self>) {
+    fn show_coach(self: &Rc<Self>) {
         state::set("coach_open", json!(true));
-        if let Some(window) = self.coach_window.borrow().as_ref() {
-            window.present();
-            return;
+        if self.coach.borrow().is_none() {
+            let app = Rc::clone(self);
+            let ui = coach_ui::build(
+                self.window.upcast_ref::<gtk::Window>(),
+                self.client.clone(),
+                Rc::new(move || app.show_workspace()),
+            );
+            self.view_stack.add_named(ui.pane(), Some("coach"));
+            *self.coach.borrow_mut() = Some(ui);
         }
-        let window = coach_ui::open(self.window.upcast_ref::<gtk::Window>(), self.client.clone());
-        *self.coach_window.borrow_mut() = Some(window);
+        self.view_stack.set_visible_child_name("coach");
+        self.coach_button.add_css_class("nav-active");
+        self.workspace_button.remove_css_class("nav-active");
+        if let Some(ui) = self.coach.borrow().as_ref() {
+            ui.refresh();
+        }
+    }
+
+    fn show_workspace(&self) {
+        state::set("coach_open", json!(false));
+        self.view_stack.set_visible_child_name("workspace");
+        self.workspace_button.add_css_class("nav-active");
+        self.coach_button.remove_css_class("nav-active");
     }
 
     fn wire(
@@ -726,14 +759,12 @@ impl App {
         let app = Rc::clone(self);
         close.connect_clicked(move |_| app.hide_window());
         let app = Rc::clone(self);
-        workspace.connect_clicked(move |_| {
-            app.task_stack.set_visible_child_name("list");
-        });
+        workspace.connect_clicked(move |_| app.show_workspace());
 
         for (name, button) in nav_buttons {
             let app = Rc::clone(self);
             if name == "Coach" {
-                button.connect_clicked(move |_| app.open_coach());
+                button.connect_clicked(move |_| app.show_coach());
                 continue;
             }
             button.connect_clicked(move |_| {
@@ -889,13 +920,8 @@ impl App {
                 if key == gtk::gdk::Key::Escape {
                     if app.task_stack.visible_child_name().as_deref() == Some("detail") {
                         app.close_task_detail();
-                    } else if let Some(coach) = app.coach_window.borrow().as_ref() {
-                        if coach.is_visible() {
-                            coach.set_visible(false);
-                            state::set("coach_open", json!(false));
-                        } else {
-                            app.hide_window();
-                        }
+                    } else if app.view_stack.visible_child_name().as_deref() == Some("coach") {
+                        app.show_workspace();
                     } else {
                         app.hide_window();
                     }
@@ -977,7 +1003,7 @@ impl App {
             }
         }
         if state::get("coach_open").as_bool().unwrap_or(false) {
-            self.open_coach();
+            self.show_coach();
         }
     }
 

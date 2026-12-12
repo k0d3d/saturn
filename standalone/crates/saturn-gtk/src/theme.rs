@@ -83,6 +83,10 @@ window.saturn {
   font-size: 9px;
 }
 
+.coach-pane {
+  background-color: @sat_bg;
+}
+
 .coach-spinner {
   color: @sat_accent;
 }
