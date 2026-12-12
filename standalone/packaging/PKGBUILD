@@ -9,6 +9,8 @@ arch=('x86_64' 'aarch64')
 url="https://saturn.vercel.app/"
 license=('GPL-3.0-or-later')
 depends=('gtk4' 'libadwaita' 'glib2')
+optdepends=('yt-dlp: Coach video and captions' 'ffmpeg: extract Coach moments'
+            'gst-plugins-good: video playback' 'gst-libav: video codecs')
 makedepends=('cargo' 'pkgconf')
 provides=('saturn')
 conflicts=('saturn')

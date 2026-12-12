@@ -690,6 +690,9 @@ impl App {
 
     fn quit(self: &Rc<Self>) {
         self.hide_window();
+        if let Some(coach) = self.coach.borrow().as_ref() {
+            coach.clear_media();
+        }
         self.hold.borrow_mut().take();
         if let Some(application) = self.window.application() {
             application.quit();

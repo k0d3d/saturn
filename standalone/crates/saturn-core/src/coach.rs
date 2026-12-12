@@ -784,24 +784,18 @@ impl CoachService {
             .as_str()
             .ok_or_else(|| CoreError::app("Missing video URL"))?
             .to_string();
-        if let Some(status) = self.status.lock().unwrap().as_object_mut() {
-            status.insert("play".into(), Value::Null);
-        }
+        let request = uuid::Uuid::new_v4().to_string();
+        self.status.lock().unwrap()["play"] = json!({"source": source, "request": request});
         let this = self.clone();
-        let source = source.to_string();
-        thread::spawn(move || match play_url(&origin) {
-            Ok(url) => {
-                let mut status = this.status.lock().unwrap();
-                let busy = status["busy"].as_bool().unwrap_or(false);
-                let phase = status["phase"].as_str().unwrap_or("idle").to_string();
-                let message = status["message"].as_str().unwrap_or("").to_string();
-                *status = json!({
-                    "busy": busy, "phase": phase, "message": message,
-                    "play": {"source": source, "url": url}
-                });
-            }
-            Err(error) => {
-                this.set_status(false, "error", &error.to_string());
+        thread::spawn(move || {
+            let result = play_url(&origin);
+            let mut status = this.status.lock().unwrap();
+            let play = &mut status["play"];
+            if play["request"] == request {
+                match result {
+                    Ok(url) => play["url"] = json!(url),
+                    Err(error) => play["error"] = json!(error.to_string()),
+                }
             }
         });
         Ok(())
@@ -1068,14 +1062,61 @@ fn generate(prompt: &str, model: &str, cancel: &AtomicBool) -> Result<Value, Cor
     })
 }
 
+/// A temporary, seek-independent copy of a cited passage, owned by the player.
+pub struct MomentClip(PathBuf);
+
+impl MomentClip {
+    pub fn path(&self) -> PathBuf {
+        self.0.join("moment.mp4")
+    }
+
+    pub fn fetch(origin: &str, start: f64, end: f64) -> Result<Self, CoreError> {
+        use std::os::unix::fs::DirBuilderExt;
+        let key = youtube_id(origin)?;
+        let dir = std::env::temp_dir().join(format!("saturn-{}", uuid::Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let clip = Self(dir);
+        run(
+            &tool("yt-dlp"),
+            &[
+                "--ignore-config",
+                "--no-playlist",
+                "--quiet",
+                "--no-warnings",
+                "--download-sections",
+                &format!("*{start:.3}-{end:.3}"),
+                "--force-keyframes-at-cuts",
+                "-f",
+                "bv[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+                "-o",
+                &clip.path().to_string_lossy(),
+                &format!("https://www.youtube.com/watch?v={key}"),
+            ],
+            Duration::from_secs(90),
+            &AtomicBool::new(false),
+        )?;
+        if clip.path().metadata()?.len() == 0 {
+            return Err(CoreError::app("Empty video clip"));
+        }
+        Ok(clip)
+    }
+}
+
+impl Drop for MomentClip {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn play_url(origin: &str) -> Result<String, CoreError> {
     let _ = youtube_id(origin)?;
     let mut last_error = None;
     for extra in [
-        Some(("--extractor-args", "youtube:player_client=web_embedded")),
         None,
+        Some(("--extractor-args", "youtube:player_client=web_embedded")),
     ] {
         let mut args = vec![
+            "--ignore-config",
             "--no-playlist",
             "--get-url",
             "-f",
@@ -1096,14 +1137,14 @@ fn play_url(origin: &str) -> Result<String, CoreError> {
                 if let Some(url) = output.lines().find(|line| line.starts_with("https://")) {
                     return Ok(url.to_string());
                 }
-                last_error = Some("No playable stream. Open YouTube instead.".to_string());
+                last_error = Some("No playable stream.".to_string());
             }
             Err(error) => last_error = Some(error.to_string()),
         }
     }
-    Err(CoreError::app(last_error.unwrap_or_else(|| {
-        "No playable stream. Open YouTube instead.".to_string()
-    })))
+    Err(CoreError::app(
+        last_error.unwrap_or_else(|| "No playable stream.".to_string()),
+    ))
 }
 
 fn cancel_error() -> CoreError {
@@ -1392,6 +1433,15 @@ pub fn book(path: &str, cancel: &AtomicBool) -> Result<(String, String, Vec<Pass
 }
 
 fn tool(name: &str) -> String {
+    // Desktop launches often inherit only the distribution's PATH.
+    if name == "yt-dlp" {
+        if let Some(home) = std::env::var_os("HOME") {
+            let helper = Path::new(&home).join(".local/share/saturn-tools/bin/yt-dlp");
+            if helper.is_file() {
+                return helper.to_string_lossy().into_owned();
+            }
+        }
+    }
     if let Some(paths) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&paths) {
             let candidate = directory.join(name);

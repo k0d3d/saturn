@@ -2,14 +2,31 @@
 
 use crate::rpc::RpcClient;
 use crate::state;
-use gtk::glib::prelude::ObjectExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use saturn_core::coach::MomentClip;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Player {
+    Idle,
+    Resolving,
+    Preparing,
+    Seeking,
+    Downloading,
+    Ready,
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+struct Moment {
+    start: f64,
+    end: f64,
+}
 
 pub struct CoachUi {
     pane: gtk::Box,
@@ -37,6 +54,11 @@ pub struct CoachUi {
     pending: RefCell<bool>,
     revision: RefCell<String>,
     media: RefCell<Option<gtk::MediaFile>>,
+    player: Cell<Player>,
+    since: Cell<Instant>,
+    target: Cell<Option<Moment>>,
+    clip: RefCell<Option<MomentClip>>,
+    player_message: gtk::Label,
     spinner: gtk::Spinner,
     video_spinner: gtk::Spinner,
     moment_rows: RefCell<Vec<(String, gtk::ListBoxRow)>>,
@@ -131,7 +153,10 @@ pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) ->
     video_overlay.add_overlay(&video_spinner);
     video.set_vexpand(false);
     video.set_size_request(-1, 340);
-    video.set_autoplay(true);
+    video.set_autoplay(false);
+    let player_message = label("", "library-meta");
+    player_message.set_wrap(true);
+    player_message.set_visible(false);
     let transcript = gtk::TextBuffer::new(None);
     let transcript_view = gtk::TextView::builder()
         .buffer(&transcript)
@@ -147,6 +172,7 @@ pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) ->
     centre.set_margin_end(8);
     centre.append(&title_row);
     centre.append(&video_overlay);
+    centre.append(&player_message);
     centre.append(&scroll(&transcript_view));
 
     // Right: moments and conversation.
@@ -234,6 +260,11 @@ pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) ->
         pending: RefCell::new(false),
         revision: RefCell::new(String::new()),
         media: RefCell::new(None),
+        player: Cell::new(Player::Idle),
+        since: Cell::new(Instant::now()),
+        target: Cell::new(None),
+        clip: RefCell::new(None),
+        player_message,
         spinner,
         video_spinner,
         moment_rows: RefCell::new(Vec::new()),
@@ -336,7 +367,7 @@ pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) ->
     {
         let ui = Rc::clone(&ui);
         glib::timeout_add_seconds_local(2, move || {
-            if ui.pane.is_visible() {
+            if ui.pane.is_mapped() {
                 ui.refresh_shelf();
                 ui.refresh_status();
             }
@@ -344,6 +375,23 @@ pub fn build(parent: &gtk::Window, client: RpcClient, on_close: Rc<dyn Fn()>) ->
         });
     }
 
+    {
+        let ui = Rc::clone(&ui);
+        glib::timeout_add_local(Duration::from_millis(150), move || {
+            if ui.pane.is_mapped() {
+                ui.tick_player();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    {
+        let ui = Rc::clone(&ui);
+        ui.pane.clone().connect_unmap(move |_| {
+            if let Some(media) = ui.media.borrow().as_ref() {
+                media.pause();
+            }
+        });
+    }
     if state::get_string("coach_shelf").as_deref() == Some("kept") {
         kept_tab.set_active(true);
         ui.shelf_stack.set_visible_child_name("kept");
@@ -496,6 +544,12 @@ impl CoachUi {
         let Ok(detail) = self.client.call("coach.detail", json!({"id": id})) else {
             return;
         };
+        let changed = self.selected.borrow().as_deref() != Some(id);
+        if changed {
+            self.clear_media();
+            self.target.set(None);
+            self.set_player(Player::Idle, "");
+        }
         *self.selected.borrow_mut() = Some(id.to_string());
         state::set_str("coach_source", id);
         for index in 0..self.shelf.observe_children().n_items() {
@@ -516,8 +570,11 @@ impl CoachUi {
         });
         self.set_active_moment(if valid { saved_active.as_deref() } else { None });
         self.render_detail();
-        if self.detail.borrow()["kind"].as_str() == Some("youtube") {
-            let _ = self.client.call("coach.play", json!({"id": id}));
+        if changed && self.detail.borrow()["kind"].as_str() == Some("youtube") {
+            self.set_player(Player::Resolving, "Loading video…");
+            if self.client.call("coach.play", json!({"id": id})).is_err() {
+                self.player_failed();
+            }
         }
     }
 
@@ -627,7 +684,13 @@ impl CoachUi {
                     })
                     .unwrap_or(0.0);
                 let guidance = item["id"].as_str().unwrap_or_default().to_string();
-                watch.connect_clicked(move |_| ui.watch(&guidance, start));
+                let end = item["last"]
+                    .as_u64()
+                    .and_then(|i| detail["passages"].get(i as usize))
+                    .and_then(|p| p["end"].as_f64())
+                    .filter(|end| *end > start)
+                    .unwrap_or(start + 30.0);
+                watch.connect_clicked(move |_| ui.watch(&guidance, Moment { start, end }));
             }
         }
         if self.moments.first_child().is_none() {
@@ -687,17 +750,17 @@ impl CoachUi {
         if busy {
             self.progress.pulse();
         }
-        if let Some(play) = value.get("play").and_then(Value::as_object) {
-            let source = play["source"].as_str().unwrap_or("");
-            if Some(source) == self.selected.borrow().as_deref() {
-                if let Some(url) = play["url"].as_str() {
-                    if self.media.borrow().is_none() {
-                        self.set_media(url);
-                    }
-                }
+        let play = &value["play"];
+        self.follow_playback();
+        if self.player.get() == Player::Resolving
+            && play["source"].as_str() == self.selected.borrow().as_deref()
+        {
+            if let Some(url) = play["url"].as_str() {
+                self.set_media(gio::File::for_uri(url));
+            } else if play["error"].is_string() {
+                self.player_failed();
             }
         }
-        self.follow_playback();
         if let Some(id) = self.selected.borrow().clone() {
             if let Ok(detail) = self.client.call("coach.detail", json!({"id": id})) {
                 let revision = format!(
@@ -715,36 +778,132 @@ impl CoachUi {
         }
     }
 
-    fn set_media(self: &Rc<Self>, url: &str) {
-        let file = gio::File::for_uri(url);
+    pub fn clear_media(&self) {
+        if let Some(media) = self.media.take() {
+            media.pause();
+            self.video.set_media_stream(None::<&gtk::MediaStream>);
+            media.clear();
+        }
+        self.clip.take();
+    }
+
+    fn set_media(self: &Rc<Self>, file: gio::File) {
         let media = gtk::MediaFile::for_file(&file);
         self.video.set_media_stream(Some(&media));
-        media.play();
-        {
-            let spinner = self.spinner.clone();
-            let video_spinner = self.video_spinner.clone();
-            let media_for_notify = media.clone();
-            ObjectExt::connect_notify_local(&media, Some("prepared"), move |_, _| {
-                let loading = !media_for_notify.is_prepared();
-                spinner.set_visible(loading || spinner.is_spinning());
-                spinner.set_spinning(loading);
-                video_spinner.set_visible(loading);
-                video_spinner.set_spinning(loading);
-            });
-        }
-        self.video_spinner.set_visible(true);
-        self.video_spinner.set_spinning(true);
-        self.spinner.set_visible(true);
-        self.spinner.set_spinning(true);
         *self.media.borrow_mut() = Some(media);
+        self.set_player(Player::Preparing, "Preparing video…");
+    }
+
+    fn set_player(self: &Rc<Self>, state: Player, message: &str) {
+        self.player.set(state);
+        self.since.set(Instant::now());
+        self.player_message.set_label(message);
+        self.player_message.set_visible(!message.is_empty());
+        self.update_spinner();
+    }
+
+    fn player_failed(self: &Rc<Self>) {
+        let local = self.clip.borrow().is_some();
+        self.clear_media();
+        if !local && self.target.get().is_some() {
+            self.download_clip();
+        } else {
+            self.set_player(
+                Player::Failed,
+                "Video unavailable. Press Watch moment to retry inside Saturn.",
+            );
+        }
+    }
+
+    fn download_clip(self: &Rc<Self>) {
+        let Some(moment) = self.target.get() else {
+            return;
+        };
+        self.clear_media();
+        self.set_player(Player::Downloading, "Downloading moment…");
+        let origin = self.detail.borrow()["origin"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let request = self.since.get();
+        let ui = Rc::clone(self);
+        glib::spawn_future_local(async move {
+            let result =
+                gio::spawn_blocking(move || MomentClip::fetch(&origin, moment.start, moment.end))
+                    .await;
+            if ui.player.get() != Player::Downloading || ui.since.get() != request {
+                return;
+            }
+            if let Ok(Ok(clip)) = result {
+                let file = gio::File::for_path(clip.path());
+                *ui.clip.borrow_mut() = Some(clip);
+                ui.set_media(file);
+            } else {
+                ui.set_player(Player::Failed, "Couldn’t load this moment. Check your connection, yt-dlp and FFmpeg, then press Watch moment to retry.");
+            }
+        });
+    }
+
+    fn tick_player(self: &Rc<Self>) {
+        let elapsed = self.since.get().elapsed();
+        let Some(media) = self.media.borrow().clone() else {
+            if self.player.get() == Player::Resolving && elapsed > Duration::from_secs(30) {
+                self.player_failed();
+            }
+            return;
+        };
+        if media.error().is_some() {
+            self.player_failed();
+            return;
+        }
+        let local = self.clip.borrow().is_some();
+        let position = media.timestamp() as f64 / 1_000_000.0;
+        match self.player.get() {
+            Player::Preparing if media.is_prepared() => {
+                if let Some(moment) = self.target.get() {
+                    if local || (moment.start == 0.0 && position == 0.0) {
+                        media.play();
+                    } else if media.is_seekable() {
+                        media.seek((moment.start * 1_000_000.0) as i64);
+                        media.play();
+                        self.set_player(Player::Seeking, "Seeking to moment…");
+                        return;
+                    } else {
+                        self.download_clip();
+                        return;
+                    }
+                }
+                self.set_player(Player::Ready, "");
+            }
+            Player::Seeking
+                if !media.is_seeking()
+                    && self
+                        .target
+                        .get()
+                        .is_some_and(|m| (position - m.start).abs() < 1.0) =>
+            {
+                self.set_player(Player::Ready, "");
+            }
+            Player::Preparing | Player::Seeking if elapsed > Duration::from_secs(15) => {
+                self.player_failed()
+            }
+            Player::Ready if !local && media.is_playing() => {
+                if let Some(moment) = self.target.get() {
+                    if position >= moment.end {
+                        media.pause();
+                        self.target.set(None);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn update_spinner(self: &Rc<Self>) {
-        let loading = self
-            .media
-            .borrow()
-            .as_ref()
-            .is_some_and(|media| media.error().is_none() && !media.is_prepared());
+        let loading = matches!(
+            self.player.get(),
+            Player::Resolving | Player::Preparing | Player::Seeking | Player::Downloading
+        );
         let active = self.busy.get() || loading;
         self.spinner.set_visible(active);
         self.spinner.set_spinning(active);
@@ -764,10 +923,13 @@ impl CoachUi {
     }
 
     fn follow_playback(self: &Rc<Self>) {
+        if self.target.get().is_some() || self.player.get() != Player::Ready {
+            return;
+        }
         let Some(media) = self.media.borrow().as_ref().cloned() else {
             return;
         };
-        if !media.is_prepared() {
+        if !media.is_playing() {
             return;
         }
         let position = media.timestamp() as f64 / 1_000_000.0;
@@ -801,36 +963,30 @@ impl CoachUi {
         }
     }
 
-    fn watch(self: &Rc<Self>, id: &str, start: f64) {
+    fn watch(self: &Rc<Self>, id: &str, moment: Moment) {
         state::set_str("coach_active_moment", id);
         self.set_active_moment(Some(id));
         self.status_hold.set(Some(Instant::now()));
         self.status
-            .set_label(&format!("Watching moment {}", clock(start)));
-        let seekable = self
-            .media
-            .borrow()
-            .as_ref()
-            .is_some_and(|media| media.is_seekable());
-        if let Some(media) = self.media.borrow().as_ref() {
-            media.seek((start * 1_000_000.0) as i64);
-            media.play();
-        }
-        if !seekable {
-            let origin = self
-                .detail
-                .borrow()
-                .get("origin")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if !origin.is_empty() {
-                let url = format!("{origin}&t={}s", start.max(0.0) as u64);
-                let _ = Command::new("xdg-open").arg(url).spawn();
+            .set_label(&format!("Moment {}", clock(moment.start)));
+        let previous = self.target.replace(Some(moment));
+        if self.clip.borrow().is_some() || self.player.get() == Player::Downloading {
+            if previous.is_some_and(|m| m.start == moment.start && m.end == moment.end) {
+                if self.player.get() == Player::Ready {
+                    if let Some(media) = self.media.borrow().as_ref() {
+                        media.seek(0);
+                        media.play();
+                    }
+                }
+                return;
             }
+            self.download_clip();
+        } else if self.player.get() == Player::Failed {
+            self.download_clip();
+        } else if self.media.borrow().is_some() {
+            self.set_player(Player::Preparing, "Preparing moment…");
+            self.tick_player();
         }
-        self.spinner.set_visible(true);
-        self.spinner.set_spinning(true);
     }
 
     fn feedback(self: &Rc<Self>, guidance: &str, action: &str) {
