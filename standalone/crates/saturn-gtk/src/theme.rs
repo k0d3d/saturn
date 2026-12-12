@@ -112,6 +112,8 @@ row.task-row:hover {
   background-color: rgba(232, 223, 206, 0.045);
 }
 
+list > row:selected { background-color: rgba(212, 169, 78, 0.12); }
+
 row.task-row:selected {
   background-color: rgba(208, 165, 74, 0.10);
 }
@@ -308,6 +310,18 @@ textview,
 textview text {
   background-color: transparent;
   color: @sat_text;
+}
+
+progressbar trough {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  min-height: 4px;
+}
+
+progressbar progress {
+  background-color: @sat_accent;
+  border-radius: 3px;
+  min-height: 4px;
 }
 
 scrollbar {

@@ -3,6 +3,7 @@
 //! The Omarchy plugin and the standalone views are clients. Nothing in this
 //! crate knows about GTK, Qt or the shell.
 
+pub mod coach;
 pub mod model;
 pub mod rpc;
 pub mod store;

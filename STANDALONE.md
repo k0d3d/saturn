@@ -166,8 +166,18 @@ Upcoming/Day events card with an Earlier section, a clickable focus dial and
 editable library notes. A `docker/Dockerfile.dev` image builds and screenshots
 the view without host GTK development packages.
 
-What is not built yet: Coach, tray and global hotkey, live event subscription
-in the GTK view, graph/insights, and the Omarchy plugin migration to the socket. The
+Coach is ported into the core: SQLite `coach.sqlite` with the plugin schema,
+YouTube caption import via `yt-dlp`, PDF/TXT/Markdown books, resumable section
+review through `opencode`, guidance with Keep/Dismiss, a grounded conversation,
+and a Kept shelf. The GTK Coach window adds inline `GtkVideo` playback when a
+stream resolves, an Open-on-YouTube fallback, and a source shelf. The app also
+has a StatusNotifierItem tray, `saturn toggle` / `quit`, and a live socket
+subscription that refreshes tasks, events, focus and the library when another
+view changes them.
+
+What is not built yet: a native global-shortcut portal binding (the tray and
+`saturn toggle` are in), the Coach memory-synthesis pass, EPUB import,
+graph/insights, and the Omarchy plugin migration to the socket. The
 `.deb` recipe is wired and built in CI.
 
 ## Packaging
@@ -217,8 +227,8 @@ The deferred Omarchy-only code (`imap_provider`, `caldav_provider`,
 
 1. **Core:** workspace model, JSON-RPC server, events, tests. Local-only. **Done.**
 2. **GTK view:** the five-card workspace, filters, daily note, events, focus
-   dial, library notes. **Card workspace and visual parity done; tray, hotkey
-   and Coach remain.**
+   dial, library notes. **Card workspace, Coach, tray and live updates done;
+   a native global-shortcut portal remains.**
 3. **Ubuntu `.deb`** and CI; then the Arch `PKGBUILD`.
 4. **Migrate the Omarchy plugin** to the core API when convenient; until then
    it keeps file locking.

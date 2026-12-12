@@ -1,9 +1,13 @@
 //! JSON-RPC 2.0 over a local socket, with change notifications.
 
+#[cfg(test)]
+use crate::coach::COACH_MODEL;
+use crate::coach::CoachService;
 use crate::model::{Note, Task, now_ms, parse_due};
 use crate::store::{CoreError, Store};
 use chrono::Local;
 use serde_json::{Map, Value, json};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Default)]
 pub struct Outcome {
@@ -14,11 +18,24 @@ pub struct Outcome {
 #[derive(Clone)]
 pub struct Rpc {
     store: Store,
+    coach: OnceLock<Arc<CoachService>>,
 }
 
 impl Rpc {
     pub fn new(store: Store) -> Self {
-        Self { store }
+        Self {
+            store,
+            coach: OnceLock::new(),
+        }
+    }
+
+    fn coach(&self) -> Result<Arc<CoachService>, CoreError> {
+        if let Some(coach) = self.coach.get() {
+            return Ok(Arc::clone(coach));
+        }
+        let coach = Arc::new(CoachService::new(self.store.clone())?);
+        let _ = self.coach.set(Arc::clone(&coach));
+        Ok(coach)
     }
 
     pub fn store(&self) -> &Store {
@@ -318,6 +335,67 @@ impl Rpc {
                 })?;
                 Ok((json!({"settings": settings}), vec!["settings.changed"]))
             }
+            "coach.status" => Ok((self.coach()?.status(), Vec::new())),
+            "coach.list" => {
+                let coach = self.coach()?;
+                Ok((
+                    json!({
+                        "sources": coach.store().listing()?,
+                        "status": coach.status(),
+                        "model": coach.model(),
+                    }),
+                    Vec::new(),
+                ))
+            }
+            "coach.detail" => {
+                let id = required_string(object, "id")?;
+                Ok((self.coach()?.store().detail(&id)?, Vec::new()))
+            }
+            "coach.progress" => {
+                let id = required_string(object, "id")?;
+                Ok((self.coach()?.store().progress(&id)?, Vec::new()))
+            }
+            "coach.add" => {
+                let kind = required_string(object, "kind")?;
+                let value = required_string(object, "value")?;
+                let focus = object.get("focus").and_then(Value::as_str).unwrap_or("");
+                self.coach()?.start_ingest(&kind, &value, focus)?;
+                Ok((json!({"started": true}), vec!["coach.changed"]))
+            }
+            "coach.resume" => {
+                let id = required_string(object, "id")?;
+                self.coach()?.start_analyse(&id)?;
+                Ok((json!({"started": true}), vec!["coach.changed"]))
+            }
+            "coach.pause" => {
+                let id = object.get("id").and_then(Value::as_str);
+                self.coach()?.pause(id)?;
+                Ok((json!({"ok": true}), vec!["coach.changed"]))
+            }
+            "coach.feedback" => {
+                let id = required_string(object, "id")?;
+                let action = required_string(object, "action")?;
+                self.coach()?.store().feedback(&id, &action)?;
+                Ok((json!({"ok": true}), vec!["coach.changed"]))
+            }
+            "coach.ask" => {
+                let id = required_string(object, "id")?;
+                let question = required_string(object, "question")?;
+                let guidance = object.get("guidance").and_then(Value::as_str).unwrap_or("");
+                self.coach()?.start_ask(&id, &question, guidance)?;
+                Ok((json!({"started": true}), vec!["coach.changed"]))
+            }
+            "coach.kept" => Ok((json!({"groups": self.coach()?.store().kept()?}), Vec::new())),
+            "coach.play" => {
+                let id = required_string(object, "id")?;
+                self.coach()?.start_play(&id)?;
+                Ok((json!({"started": true}), Vec::new()))
+            }
+            "coach.setModel" => {
+                let model = required_string(object, "model")?;
+                self.coach()?.set_model(&model)?;
+                Ok((json!({"model": model}), Vec::new()))
+            }
             _ => Err(CoreError::App {
                 code: -32601,
                 message: format!("Unknown method: {method}"),
@@ -526,6 +604,14 @@ mod tests {
         let rpc = rpc("unknown");
         let response = call(&rpc, "nope", json!({}));
         assert_eq!(response["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn coach_starts_with_an_empty_shelf() {
+        let rpc = rpc("coach");
+        let response = call(&rpc, "coach.list", json!({}));
+        assert!(response["result"]["sources"].as_array().unwrap().is_empty());
+        assert_eq!(response["result"]["model"], COACH_MODEL);
     }
 
     #[test]

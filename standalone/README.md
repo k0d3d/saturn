@@ -4,11 +4,13 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.1 card workspace.** The GTK app now mirrors Saturn's five-card
-layout: Tasks, Notepad, Focus, Events and Library, with the warm palette,
-date-grouped tasks, filters, tag meta, a daily note editor, a focus dial and
-editable library notes. Coach is the next port. Mail, calendar sync, vault sync
-and AI tags are deliberately absent; they stay in the Omarchy plugin.
+Status: **v0.1 card workspace + Coach.** The GTK app mirrors Saturn's
+five-card layout: Tasks, Notepad, Focus, Events and Library, with the warm
+palette, date-grouped tasks, filters, tag meta, a daily note editor, a focus
+dial and editable library notes. Coach is ported: sources, review, moments,
+conversation and inline video. There is a tray icon, `saturn toggle`, and live
+socket updates. Mail, calendar sync, vault sync and AI tags remain in the
+Omarchy plugin.
 
 ## Layout
 
@@ -39,6 +41,17 @@ Arch:
 ```sh
 sudo pacman -S base-devel pkg-config gtk4 libadwaita
 ```
+
+Coach needs the external tools the plugin uses: `yt-dlp` for YouTube captions
+and streams, `poppler-utils` for PDF text, and the `opencode` CLI for the model
+calls. They are recommended, not required, by the `.deb`.
+
+Coach in this build supports YouTube, PDF, TXT and Markdown sources. EPUB
+import and the plugin's model-synthesised memory pass are not ported yet.
+YouTube sometimes refuses a stream URL; **Open on YouTube** is the fallback,
+and the transcript/moments still work without video. A native
+global-shortcut portal binding is next; bind `saturn toggle` in your desktop's
+keyboard settings for now.
 
 Then:
 
@@ -86,6 +99,18 @@ The view calls `socket_path()` and starts `saturn-core` from its own directory
 when nothing is listening. The socket is
 `$XDG_RUNTIME_DIR/saturn/core.sock` with mode `0600`.
 
+The app keeps a tray icon (StatusNotifierItem) and hides on close instead of
+quitting. A second launch talks to the running instance:
+
+```sh
+saturn          # open the workspace
+saturn toggle   # show or hide it (bind this to your desktop shortcut)
+saturn quit     # stop the app
+```
+
+The tray has Open and Quit. A native global-shortcut portal is the next step;
+until then bind `saturn toggle` in your desktop's keyboard settings.
+
 For development, keep the standalone app away from the live plugin data:
 
 ```sh
@@ -124,6 +149,18 @@ Mutations broadcast a notification to every connected view.
 | `focus.update` | `{elapsed?, running?}` | `{focus}` |
 | `settings.get` | — | `{settings}` |
 | `settings.set` | `{patch}` | `{settings}`; recursive merge |
+| `coach.list` | — | `{sources, status, model}` |
+| `coach.detail` | `{id}` | source, passages, guidance, conversation |
+| `coach.progress` | `{id}` | `{status, completed, total, advice}` |
+| `coach.add` | `{kind, value, focus?}` | starts import + review |
+| `coach.resume` | `{id}` | resumes an incomplete review |
+| `coach.pause` | `{id?}` | pauses the worker |
+| `coach.feedback` | `{id, action}` | `keep`, `dismiss` or `restore` |
+| `coach.ask` | `{id, question, guidance?}` | starts a grounded answer |
+| `coach.kept` | — | kept guidance grouped by source |
+| `coach.play` | `{id}` | resolves a video stream |
+| `coach.setModel` | `{model}` | `provider/model` |
+| `coach.status` | — | `{busy, phase, message, play}` |
 
 Events: `tasks.changed`, `notes.changed`, `events.changed`, `focus.changed`,
 `settings.changed`, each as

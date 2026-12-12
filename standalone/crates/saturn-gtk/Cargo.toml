@@ -14,6 +14,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_10"] }
 libadwaita = { version = "0.9", features = ["v1_5", "gtk_v4_10"] }
 serde_json.workspace = true
 chrono.workspace = true
+ksni = { version = "0.3", features = ["blocking"] }
 saturn-core = { path = "../saturn-core" }
 
 # Build both binaries first (cargo build --workspace --release) and package
@@ -25,6 +26,7 @@ copyright = "2026, k0d3d. GPL-3.0-or-later; see /usr/share/doc/saturn/LICENSE"
 section = "utils"
 priority = "optional"
 depends = "libc6, libgtk-4-1, libadwaita-1-0, libglib2.0-0t64 | libglib2.0-0"
+recommends = "yt-dlp, poppler-utils, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav"
 extended-description = """\
 A local-first workspace for tasks, notes, events and focus. The core owns the
 workspace file; this package ships the GTK view and the core daemon."""

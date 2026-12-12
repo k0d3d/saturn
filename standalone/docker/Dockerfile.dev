@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtk-4-dev libadwaita-1-dev librsvg2-common \
     xvfb x11-apps imagemagick openbox xdotool \
     fonts-cantarell fonts-inter fonts-dejavu-core fonts-firacode \
+    yt-dlp poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 ENV LIBGL_ALWAYS_SOFTWARE=1

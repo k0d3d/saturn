@@ -4,6 +4,7 @@
 //! JSON-RPC calls over the local socket. This file is the card workspace:
 //! Tasks, Notepad, Focus, Events and a Library shelf.
 
+mod coach_ui;
 mod rpc;
 mod theme;
 
@@ -14,6 +15,8 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -82,11 +85,18 @@ struct App {
     focus_click: gtk::GestureClick,
     library_list: gtk::ListBox,
     library_count: gtk::Label,
+    coach_window: RefCell<Option<gtk::Window>>,
+    hold: RefCell<Option<gtk::gio::ApplicationHoldGuard>>,
+    window_visible: Cell<bool>,
     status_left: gtk::Label,
 }
 
 fn main() -> glib::ExitCode {
-    let application = adw::Application::builder().application_id(APP_ID).build();
+    let application = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gtk::gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    let state: Rc<RefCell<Option<Rc<App>>>> = Rc::new(RefCell::new(None));
     application.connect_startup(|_| {
         let provider = gtk::CssProvider::new();
         provider.load_from_data(theme::CSS);
@@ -98,33 +108,77 @@ fn main() -> glib::ExitCode {
             );
         }
     });
-    application.connect_activate(|application| match core_socket() {
-        Ok(socket) => {
-            let client = RpcClient::new(socket);
-            let app = build_ui(application, client);
-            app.refresh_all();
-            app.window.present();
-        }
-        Err(error) => {
-            eprintln!("saturn: {error}");
-            let window = adw::ApplicationWindow::builder()
-                .application(application)
-                .title("Saturn")
-                .default_width(520)
-                .default_height(220)
-                .build();
-            let label = gtk::Label::new(Some(&format!(
-                "Saturn could not start its core.\n\n{error}"
-            )));
-            label.set_wrap(true);
-            label.set_margin_top(24);
-            label.set_margin_bottom(24);
-            label.set_margin_start(24);
-            label.set_margin_end(24);
-            window.set_content(Some(&label));
-            window.present();
-        }
-    });
+    {
+        let state = Rc::clone(&state);
+        application.connect_activate(move |application| {
+            if state.borrow().is_some() {
+                return;
+            }
+            match core_socket() {
+                Ok(socket) => {
+                    let client = RpcClient::new(socket);
+                    let app = build_ui(application, client);
+                    app.refresh_all();
+                    app.window.present();
+                    *state.borrow_mut() = Some(app);
+                }
+                Err(error) => {
+                    eprintln!("saturn: {error}");
+                    let window = adw::ApplicationWindow::builder()
+                        .application(application)
+                        .title("Saturn")
+                        .default_width(520)
+                        .default_height(220)
+                        .build();
+                    let label = gtk::Label::new(Some(&format!(
+                        "Saturn could not start its core.\n\n{error}"
+                    )));
+                    label.set_wrap(true);
+                    label.set_margin_top(24);
+                    label.set_margin_bottom(24);
+                    label.set_margin_start(24);
+                    label.set_margin_end(24);
+                    window.set_content(Some(&label));
+                    window.present();
+                }
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        application.connect_command_line(move |application, command| {
+            let args = command.arguments();
+            let toggle = args.iter().any(|arg| arg == "toggle" || arg == "--toggle");
+            let quit = args.iter().any(|arg| arg == "quit" || arg == "--quit");
+            let desired = if let Some(app) = state.borrow().as_ref() {
+                !app.window_visible.get()
+            } else {
+                true
+            };
+            if state.borrow().is_none() && !quit {
+                application.activate();
+            }
+            let state = Rc::clone(&state);
+            glib::idle_add_local_once(move || {
+                let Some(app) = state.borrow().as_ref().cloned() else {
+                    return;
+                };
+                if quit {
+                    app.quit();
+                } else if toggle {
+                    if desired {
+                        app.show_window();
+                    } else {
+                        app.window_visible.set(false);
+                        app.window.set_visible(false);
+                    }
+                } else {
+                    app.show_window();
+                }
+            });
+            0.into()
+        });
+    }
     application.run()
 }
 
@@ -524,6 +578,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     toast.set_child(Some(&root));
     window.set_content(Some(&toast));
 
+    let hold = application.hold();
     let app = Rc::new(App {
         window,
         toast,
@@ -575,6 +630,9 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         focus_click,
         library_list,
         library_count,
+        coach_window: RefCell::new(None),
+        hold: RefCell::new(Some(hold)),
+        window_visible: Cell::new(true),
         status_left,
     });
     app.clone().wire(workspace, nav_buttons, close, tagline);
@@ -586,6 +644,40 @@ impl App {
         self.toast.add_toast(adw::Toast::new(message));
     }
 
+    fn quit(&self) {
+        self.window_visible.set(false);
+        self.hold.borrow_mut().take();
+        if let Some(application) = self.window.application() {
+            application.quit();
+        }
+    }
+
+    fn toggle_visible(&self) {
+        if self.window_visible.get() {
+            self.window_visible.set(false);
+            self.window.set_visible(false);
+        } else {
+            self.window_visible.set(true);
+            self.window.set_visible(true);
+            self.window.present();
+        }
+    }
+
+    fn show_window(&self) {
+        self.window_visible.set(true);
+        self.window.set_visible(true);
+        self.window.present();
+    }
+
+    fn open_coach(self: &Rc<Self>) {
+        if let Some(window) = self.coach_window.borrow().as_ref() {
+            window.present();
+            return;
+        }
+        let window = coach_ui::open(self.window.upcast_ref::<gtk::Window>(), self.client.clone());
+        *self.coach_window.borrow_mut() = Some(window);
+    }
+
     fn wire(
         self: &Rc<Self>,
         workspace: gtk::Button,
@@ -594,7 +686,10 @@ impl App {
         tagline: gtk::Label,
     ) {
         let app = Rc::clone(self);
-        close.connect_clicked(move |_| app.window.close());
+        close.connect_clicked(move |_| {
+            app.window_visible.set(false);
+            app.window.set_visible(false);
+        });
         let app = Rc::clone(self);
         workspace.connect_clicked(move |_| {
             app.task_stack.set_visible_child_name("list");
@@ -602,11 +697,12 @@ impl App {
 
         for (name, button) in nav_buttons {
             let app = Rc::clone(self);
+            if name == "Coach" {
+                button.connect_clicked(move |_| app.open_coach());
+                continue;
+            }
             button.connect_clicked(move |_| {
                 let message = match name {
-                    "Coach" => {
-                        "Coach is the next port. The source is in the plugin, not the GTK view yet."
-                    }
                     "Insights" => "Insights stay in the Omarchy app for now.",
                     "Connections" => {
                         "Mail and calendar sync stay in Omarchy; this app is local-first."
@@ -743,6 +839,45 @@ impl App {
                 }
             });
         }
+
+        self.watch_core();
+        #[cfg(target_os = "linux")]
+        start_tray(Rc::clone(self));
+    }
+
+    fn watch_core(self: &Rc<Self>) {
+        let (sender, receiver) = std::sync::mpsc::channel::<String>();
+        let socket = self.client.socket.clone();
+        std::thread::spawn(move || {
+            loop {
+                if let Ok(stream) = UnixStream::connect(&socket) {
+                    let reader = BufReader::new(stream);
+                    for line in reader.lines() {
+                        let Ok(line) = line else { break };
+                        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                            continue;
+                        };
+                        if let Some(method) = value.get("method").and_then(Value::as_str) {
+                            let _ = sender.send(method.to_string());
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let app = Rc::clone(self);
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            while let Ok(method) = receiver.try_recv() {
+                match method.as_str() {
+                    "tasks.changed" => app.refresh_tasks(),
+                    "notes.changed" => app.refresh_library(),
+                    "events.changed" => app.refresh_events(),
+                    "focus.changed" => app.refresh_focus(),
+                    _ => {}
+                }
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn refresh_all(self: &Rc<Self>) {
@@ -1559,6 +1694,77 @@ impl App {
         }
         window.present();
     }
+}
+
+#[cfg(target_os = "linux")]
+enum TrayAction {
+    Toggle,
+    Quit,
+}
+
+#[cfg(target_os = "linux")]
+struct SaturnTray {
+    sender: std::sync::mpsc::Sender<TrayAction>,
+}
+
+#[cfg(target_os = "linux")]
+impl ksni::Tray for SaturnTray {
+    fn id(&self) -> String {
+        APP_ID.to_string()
+    }
+
+    fn title(&self) -> String {
+        "Saturn".to_string()
+    }
+
+    fn icon_name(&self) -> String {
+        APP_ID.to_string()
+    }
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.sender.send(TrayAction::Toggle);
+    }
+
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::StandardItem;
+        vec![
+            StandardItem {
+                label: "Open Saturn".to_string(),
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.sender.send(TrayAction::Toggle);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Quit".to_string(),
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.sender.send(TrayAction::Quit);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn start_tray(app: Rc<App>) {
+    use ksni::blocking::TrayMethods;
+    let (sender, receiver) = std::sync::mpsc::channel::<TrayAction>();
+    match (SaturnTray { sender }).spawn() {
+        Ok(handle) => std::mem::forget(handle),
+        Err(_) => return,
+    }
+    glib::timeout_add_local(Duration::from_millis(200), move || {
+        while let Ok(action) = receiver.try_recv() {
+            match action {
+                TrayAction::Toggle => app.toggle_visible(),
+                TrayAction::Quit => app.quit(),
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn task_meta(task: &Value) -> String {

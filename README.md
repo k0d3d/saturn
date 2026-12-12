@@ -52,8 +52,9 @@ A standalone app is being built for desktops that are not Omarchy, starting
 with Ubuntu. It shares the local workspace format with the plugin but not the
 UI: a Rust core daemon over a local JSON-RPC socket, with GTK4 + libadwaita on
 Linux, WinUI 3 on Windows and SwiftUI on macOS later. It has no Qt, no Python
-and no webview. Mail, calendar sync, vault sync and AI tags stay in the
-Omarchy plugin and are not part of the first standalone release.
+and no webview. Tasks, notes, events, focus, library and Coach are in the
+standalone app; mail, calendar sync, vault sync and AI tagging stay in the
+Omarchy plugin.
 
 The first slice (tasks, notes, local events, focus) lives in
 [`standalone/`](standalone/README.md). The architecture, API, packaging
