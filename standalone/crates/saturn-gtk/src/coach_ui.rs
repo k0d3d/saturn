@@ -2,12 +2,14 @@
 
 use crate::rpc::RpcClient;
 use crate::state;
+use gtk::glib::prelude::ObjectExt;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 struct CoachUi {
     window: gtk::Window,
@@ -33,6 +35,12 @@ struct CoachUi {
     pending: RefCell<bool>,
     revision: RefCell<String>,
     media: RefCell<Option<gtk::MediaFile>>,
+    spinner: gtk::Spinner,
+    video_spinner: gtk::Spinner,
+    moment_rows: RefCell<Vec<(String, gtk::ListBoxRow)>>,
+    active_moment: RefCell<Option<String>>,
+    status_hold: Cell<Option<Instant>>,
+    busy: Cell<bool>,
 }
 
 pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
@@ -53,6 +61,10 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     header_title.set_xalign(0.0);
     let status = gtk::Label::new(Some("Ready"));
     status.add_css_class("card-count");
+    let spinner = gtk::Spinner::new();
+    spinner.set_size_request(16, 16);
+    spinner.add_css_class("coach-spinner");
+    spinner.set_visible(false);
     let add = gtk::Button::with_label("+ Add source");
     add.add_css_class("tab");
     let analyse = gtk::Button::with_label("Resume review");
@@ -66,6 +78,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     header.set_margin_end(16);
     header.append(&header_title);
     header.append(&status);
+    header.append(&spinner);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     header.append(&spacer);
@@ -115,6 +128,15 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     title_row.append(&title);
     title_row.append(&open_youtube);
     let video = gtk::Video::new();
+    let video_overlay = gtk::Overlay::new();
+    video_overlay.set_child(Some(&video));
+    let video_spinner = gtk::Spinner::new();
+    video_spinner.set_size_request(32, 32);
+    video_spinner.add_css_class("coach-spinner");
+    video_spinner.set_halign(gtk::Align::Center);
+    video_spinner.set_valign(gtk::Align::Center);
+    video_spinner.set_visible(false);
+    video_overlay.add_overlay(&video_spinner);
     video.set_vexpand(false);
     video.set_size_request(-1, 340);
     video.set_autoplay(true);
@@ -132,7 +154,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     centre.set_margin_start(8);
     centre.set_margin_end(8);
     centre.append(&title_row);
-    centre.append(&video);
+    centre.append(&video_overlay);
     centre.append(&scroll(&transcript_view));
 
     // Right: moments and conversation.
@@ -219,6 +241,12 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
         pending: RefCell::new(false),
         revision: RefCell::new(String::new()),
         media: RefCell::new(None),
+        spinner,
+        video_spinner,
+        moment_rows: RefCell::new(Vec::new()),
+        active_moment: RefCell::new(None),
+        status_hold: Cell::new(None),
+        busy: Cell::new(false),
     });
 
     {
@@ -489,6 +517,13 @@ impl CoachUi {
         state::set_str("coach_source", id);
         *self.detail.borrow_mut() = detail;
         *self.revision.borrow_mut() = String::new();
+        let saved_active = state::get_string("coach_active_moment");
+        let valid = saved_active.clone().is_some_and(|id| {
+            self.detail.borrow()["guidance"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["id"].as_str() == Some(&id)))
+        });
+        self.set_active_moment(if valid { saved_active.as_deref() } else { None });
         self.render_detail();
         if self.detail.borrow()["kind"].as_str() == Some("youtube") {
             let _ = self.client.call("coach.play", json!({"id": id}));
@@ -531,6 +566,7 @@ impl CoachUi {
         while let Some(child) = self.moments.first_child() {
             self.moments.remove(&child);
         }
+        self.moment_rows.borrow_mut().clear();
         let youtube = detail["kind"].as_str() == Some("youtube");
         for item in detail["guidance"].as_array().cloned().unwrap_or_default() {
             if item["dismissed"].as_bool().unwrap_or(false) {
@@ -552,10 +588,8 @@ impl CoachUi {
             body.set_width_chars(36);
             body.set_max_width_chars(36);
             card.append(&body);
-            let why = label(
-                &format!("Why this fits you: {}", item["why"].as_str().unwrap_or("")),
-                "task-meta",
-            );
+            card.append(&label("WHY THIS FITS YOU", "why-heading"));
+            let why = label(item["why"].as_str().unwrap_or(""), "why-text");
             why.set_wrap(true);
             why.set_width_chars(36);
             why.set_max_width_chars(36);
@@ -579,6 +613,11 @@ impl CoachUi {
             card.append(&actions);
             row.set_child(Some(&card));
             self.moments.append(&row);
+            if let Some(guidance) = item["id"].as_str() {
+                self.moment_rows
+                    .borrow_mut()
+                    .push((guidance.to_string(), row.clone()));
+            }
             let ui = Rc::clone(self);
             let guidance = item["id"].as_str().unwrap_or_default().to_string();
             keep.connect_clicked(move |_| ui.feedback(&guidance, "keep"));
@@ -596,7 +635,8 @@ impl CoachUi {
                             .and_then(|passage| passage["start"].as_f64())
                     })
                     .unwrap_or(0.0);
-                watch.connect_clicked(move |_| ui.watch(start));
+                let guidance = item["id"].as_str().unwrap_or_default().to_string();
+                watch.connect_clicked(move |_| ui.watch(&guidance, start));
             }
         }
         if self.moments.first_child().is_none() {
@@ -608,6 +648,8 @@ impl CoachUi {
             )));
             self.moments.append(&row);
         }
+        let active = self.active_moment.borrow().clone();
+        self.set_active_moment(active.as_deref());
         let mut chat = String::new();
         for item in detail["conversation"]
             .as_array()
@@ -640,8 +682,14 @@ impl CoachUi {
             return;
         };
         let busy = value["busy"].as_bool().unwrap_or(false);
+        self.busy.set(busy);
+        self.update_spinner();
         let message = value["message"].as_str().unwrap_or("");
-        if !message.is_empty() {
+        let held = self
+            .status_hold
+            .get()
+            .is_some_and(|when| when.elapsed() < Duration::from_secs(3));
+        if !held && !message.is_empty() {
             self.status.set_label(message);
         }
         self.progress.set_pulse_step(0.1);
@@ -658,6 +706,7 @@ impl CoachUi {
                 }
             }
         }
+        self.follow_playback();
         if let Some(id) = self.selected.borrow().clone() {
             if let Ok(detail) = self.client.call("coach.detail", json!({"id": id})) {
                 let revision = format!(
@@ -680,20 +729,124 @@ impl CoachUi {
         let media = gtk::MediaFile::for_file(&file);
         self.video.set_media_stream(Some(&media));
         media.play();
+        {
+            let spinner = self.spinner.clone();
+            let video_spinner = self.video_spinner.clone();
+            let media_for_notify = media.clone();
+            ObjectExt::connect_notify_local(&media, Some("prepared"), move |_, _| {
+                let loading = !media_for_notify.is_prepared();
+                spinner.set_visible(loading || spinner.is_spinning());
+                spinner.set_spinning(loading);
+                video_spinner.set_visible(loading);
+                video_spinner.set_spinning(loading);
+            });
+        }
+        self.video_spinner.set_visible(true);
+        self.video_spinner.set_spinning(true);
+        self.spinner.set_visible(true);
+        self.spinner.set_spinning(true);
         *self.media.borrow_mut() = Some(media);
     }
 
-    fn watch(self: &Rc<Self>, start: f64) {
+    fn update_spinner(self: &Rc<Self>) {
+        let loading = self
+            .media
+            .borrow()
+            .as_ref()
+            .is_some_and(|media| media.error().is_none() && !media.is_prepared());
+        let active = self.busy.get() || loading;
+        self.spinner.set_visible(active);
+        self.spinner.set_spinning(active);
+        self.video_spinner.set_visible(loading);
+        self.video_spinner.set_spinning(loading);
+    }
+
+    fn set_active_moment(self: &Rc<Self>, id: Option<&str>) {
+        *self.active_moment.borrow_mut() = id.map(str::to_string);
+        for (moment_id, row) in self.moment_rows.borrow().iter() {
+            if id == Some(moment_id.as_str()) {
+                row.add_css_class("moment-active");
+            } else {
+                row.remove_css_class("moment-active");
+            }
+        }
+    }
+
+    fn follow_playback(self: &Rc<Self>) {
+        let Some(media) = self.media.borrow().as_ref().cloned() else {
+            return;
+        };
+        if !media.is_prepared() {
+            return;
+        }
+        let position = media.timestamp() as f64 / 1_000_000.0;
+        let detail = self.detail.borrow();
+        let passages = detail["passages"].as_array().cloned().unwrap_or_default();
+        let mut moments: Vec<(String, f64)> = Vec::new();
+        for item in detail["guidance"].as_array().cloned().unwrap_or_default() {
+            let Some(id) = item["id"].as_str().map(str::to_string) else {
+                continue;
+            };
+            let start = item["first"]
+                .as_i64()
+                .and_then(|index| passages.get(index as usize))
+                .and_then(|passage| passage["start"].as_f64())
+                .unwrap_or(0.0);
+            moments.push((id, start));
+        }
+        drop(detail);
+        moments.sort_by(|left, right| {
+            left.1
+                .partial_cmp(&right.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let active = moments
+            .iter()
+            .rev()
+            .find(|(_, start)| *start <= position)
+            .map(|(id, _)| id.clone());
+        if active.as_deref() != self.active_moment.borrow().as_deref() {
+            self.set_active_moment(active.as_deref());
+        }
+    }
+
+    fn watch(self: &Rc<Self>, id: &str, start: f64) {
+        state::set_str("coach_active_moment", id);
+        self.set_active_moment(Some(id));
+        self.status_hold.set(Some(Instant::now()));
+        self.status
+            .set_label(&format!("Watching moment {}", clock(start)));
+        let seekable = self
+            .media
+            .borrow()
+            .as_ref()
+            .is_some_and(|media| media.is_seekable());
         if let Some(media) = self.media.borrow().as_ref() {
             media.seek((start * 1_000_000.0) as i64);
             media.play();
         }
+        if !seekable {
+            let origin = self
+                .detail
+                .borrow()
+                .get("origin")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !origin.is_empty() {
+                let url = format!("{origin}&t={}s", start.max(0.0) as u64);
+                let _ = Command::new("xdg-open").arg(url).spawn();
+            }
+        }
+        self.spinner.set_visible(true);
+        self.spinner.set_spinning(true);
     }
 
     fn feedback(self: &Rc<Self>, guidance: &str, action: &str) {
         let _ = self
             .client
             .call("coach.feedback", json!({"id": guidance, "action": action}));
+        self.follow_playback();
         if let Some(id) = self.selected.borrow().clone() {
             if let Ok(detail) = self.client.call("coach.detail", json!({"id": id})) {
                 *self.detail.borrow_mut() = detail;

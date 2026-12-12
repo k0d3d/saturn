@@ -10,6 +10,7 @@ pub const CSS: &str = r#"
 @define-color sat_muted #ab9e88;
 @define-color sat_faded #7d7260;
 @define-color sat_accent #d4a94e;
+@define-color sat_info #8fb5a8;
 @define-color sat_urgent #c4604e;
 
 window.saturn {
@@ -80,6 +81,26 @@ window.saturn {
 .attention {
   color: @sat_urgent;
   font-size: 9px;
+}
+
+.coach-spinner {
+  color: @sat_accent;
+}
+
+.why-heading {
+  color: @sat_info;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.why-text {
+  color: @sat_muted;
+  font-size: 10px;
+}
+
+list > row.moment-active {
+  background-color: rgba(212, 169, 78, 0.12);
 }
 
 .card-title {
