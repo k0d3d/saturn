@@ -1,6 +1,7 @@
 //! The Coach window: sources, player, transcript, moments and conversation.
 
 use crate::rpc::RpcClient;
+use crate::state;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
@@ -226,6 +227,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
             if button.is_active() {
                 ui.shelf_stack.set_visible_child_name("sources");
                 ui.kept_tab.set_active(false);
+                state::set_str("coach_shelf", "sources");
             }
         });
     }
@@ -235,6 +237,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
             if button.is_active() {
                 ui.shelf_stack.set_visible_child_name("kept");
                 ui.sources_tab.set_active(false);
+                state::set_str("coach_shelf", "kept");
                 ui.refresh_kept();
             }
         });
@@ -246,6 +249,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
             if button.is_active() {
                 right_stack.set_visible_child_name("moments");
                 conversation_tab.set_active(false);
+                state::set_str("coach_right", "moments");
             }
         });
     }
@@ -256,6 +260,7 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
             if button.is_active() {
                 right_stack.set_visible_child_name("conversation");
                 moments_tab.set_active(false);
+                state::set_str("coach_right", "conversation");
             }
         });
     }
@@ -304,8 +309,27 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
     }
     {
         let window = window.clone();
-        close.connect_clicked(move |_| window.set_visible(false));
+        close.connect_clicked(move |_| {
+            state::set("coach_open", serde_json::json!(false));
+            window.set_visible(false);
+        });
     }
+    {
+        let window_for_escape = window.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape {
+                state::set("coach_open", serde_json::json!(false));
+                window_for_escape.set_visible(false);
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        window.add_controller(keys);
+    }
+
     {
         let ui = Rc::clone(&ui);
         glib::timeout_add_seconds_local(2, move || {
@@ -317,9 +341,22 @@ pub fn open(parent: &gtk::Window, client: RpcClient) -> gtk::Window {
         });
     }
 
+    if state::get_string("coach_shelf").as_deref() == Some("kept") {
+        kept_tab.set_active(true);
+        ui.shelf_stack.set_visible_child_name("kept");
+        sources_tab.set_active(false);
+    }
+    if state::get_string("coach_right").as_deref() == Some("conversation") {
+        conversation_tab.set_active(true);
+        right_stack.set_visible_child_name("conversation");
+        moments_tab.set_active(false);
+    }
     ui.refresh_shelf();
     ui.refresh_kept();
     ui.refresh_status();
+    if let Some(id) = state::get_string("coach_source") {
+        ui.select(&id);
+    }
     window.present();
     window
 }
@@ -449,6 +486,7 @@ impl CoachUi {
             return;
         };
         *self.selected.borrow_mut() = Some(id.to_string());
+        state::set_str("coach_source", id);
         *self.detail.borrow_mut() = detail;
         *self.revision.borrow_mut() = String::new();
         self.render_detail();
@@ -778,6 +816,20 @@ impl CoachUi {
                 ui.start_add("book", &value, focus.text().as_str());
                 dialog.close();
             });
+        }
+        {
+            let dialog_for_escape = dialog.clone();
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    dialog_for_escape.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            dialog.add_controller(keys);
         }
         dialog.present();
     }

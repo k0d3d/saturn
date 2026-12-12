@@ -163,8 +163,12 @@ a socket server with change notifications; and a GTK card workspace with
 Tasks, Notepad, Focus, Events and Library. The view uses Saturn's own palette
 and type, date-grouped tasks, filters, tag meta, a debounced daily note, an
 Upcoming/Day events card with an Earlier section, a clickable focus dial and
-editable library notes. A `docker/Dockerfile.dev` image builds and screenshots
-the view without host GTK development packages.
+editable library notes. Task titles wrap across lines, the Tags tab is a tag
+cloud that filters the list, edits auto-save, and Escape backs out of a task or
+Coach before hiding the window. The app restores its filter, tag, selected
+task, note day and Coach source/tabs from its own `standalone-ui.json`. A
+`docker/Dockerfile.dev` image builds and screenshots the view without host GTK
+development packages.
 
 Coach is ported into the core: SQLite `coach.sqlite` with the plugin schema,
 YouTube caption import via `yt-dlp`, PDF/TXT/Markdown books, resumable section

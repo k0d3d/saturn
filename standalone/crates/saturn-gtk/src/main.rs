@@ -6,6 +6,7 @@
 
 mod coach_ui;
 mod rpc;
+mod state;
 mod theme;
 
 use adw::prelude::*;
@@ -15,6 +16,7 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -46,11 +48,16 @@ struct App {
     task_filters: Vec<(String, gtk::ToggleButton)>,
     task_filter_row: gtk::Box,
     tasks: RefCell<Vec<Value>>,
-    task_title: gtk::Entry,
+    task_title: gtk::TextView,
     task_due: gtk::Entry,
     task_body: gtk::TextView,
     task_archive: gtk::Button,
     task_save: gtk::Button,
+    task_loading: Cell<bool>,
+    task_save_source: RefCell<Option<glib::SourceId>>,
+    tag_cloud: gtk::FlowBox,
+    tag_scroll: gtk::ScrolledWindow,
+    tag_filter: RefCell<Option<String>>,
     selected_task: RefCell<Option<String>>,
     detail_back: gtk::Button,
     add_title: gtk::Entry,
@@ -120,6 +127,7 @@ fn main() -> glib::ExitCode {
                     let app = build_ui(application, client);
                     app.refresh_all();
                     app.window.present();
+                    app.restore();
                     *state.borrow_mut() = Some(app);
                 }
                 Err(error) => {
@@ -169,8 +177,7 @@ fn main() -> glib::ExitCode {
                     if desired {
                         app.show_window();
                     } else {
-                        app.window_visible.set(false);
-                        app.window.set_visible(false);
+                        app.hide_window();
                     }
                 } else {
                     app.show_window();
@@ -332,6 +339,16 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     task_list.set_selection_mode(gtk::SelectionMode::Single);
     task_list.add_css_class("task-list");
     let task_scroll = scroll(&task_list);
+    let tag_cloud = gtk::FlowBox::new();
+    tag_cloud.set_selection_mode(gtk::SelectionMode::None);
+    tag_cloud.set_max_children_per_line(4);
+    tag_cloud.set_column_spacing(4);
+    tag_cloud.set_row_spacing(4);
+    tag_cloud.set_halign(gtk::Align::Start);
+    let tag_scroll = scroll(&tag_cloud);
+    tag_scroll.set_vexpand(false);
+    tag_scroll.set_height_request(112);
+    tag_scroll.set_visible(false);
     let add_title = gtk::Entry::builder()
         .placeholder_text("Add a task — try \"tomorrow\"")
         .build();
@@ -346,6 +363,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     add_due.set_hexpand(true);
     let list_page = gtk::Box::new(gtk::Orientation::Vertical, 6);
     list_page.set_vexpand(true);
+    list_page.append(&tag_scroll);
     list_page.append(&task_scroll);
     list_page.append(&add_title);
     list_page.append(&add_due);
@@ -353,8 +371,13 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     let detail_back = gtk::Button::with_label("‹  Back");
     detail_back.add_css_class("tab");
     detail_back.set_halign(gtk::Align::Start);
-    let detail_title = gtk::Entry::builder().placeholder_text("Task title").build();
-    detail_title.add_css_class("add-entry");
+    let detail_title_buffer = gtk::TextBuffer::new(None);
+    let detail_title = gtk::TextView::builder()
+        .buffer(&detail_title_buffer)
+        .wrap_mode(gtk::WrapMode::Word)
+        .height_request(64)
+        .build();
+    detail_title.add_css_class("editor");
     let detail_due = gtk::Entry::builder()
         .placeholder_text("Due: today, tomorrow, next friday or 2027-01-02")
         .build();
@@ -365,7 +388,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         .wrap_mode(gtk::WrapMode::Word)
         .build();
     detail_body.add_css_class("editor");
-    let detail_save = gtk::Button::with_label("Save");
+    let detail_save = gtk::Button::with_label("Done");
     detail_save.add_css_class("tab");
     let detail_archive = gtk::Button::with_label("Archive");
     detail_archive.add_css_class("tab");
@@ -596,6 +619,11 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         task_body: detail_body,
         task_archive: detail_archive,
         task_save: detail_save,
+        task_loading: Cell::new(false),
+        task_save_source: RefCell::new(None),
+        tag_cloud,
+        tag_scroll,
+        tag_filter: RefCell::new(None),
         selected_task: RefCell::new(None),
         detail_back,
         add_title,
@@ -644,18 +672,27 @@ impl App {
         self.toast.add_toast(adw::Toast::new(message));
     }
 
-    fn quit(&self) {
-        self.window_visible.set(false);
+    fn quit(self: &Rc<Self>) {
+        self.hide_window();
         self.hold.borrow_mut().take();
         if let Some(application) = self.window.application() {
             application.quit();
         }
     }
 
-    fn toggle_visible(&self) {
+    fn hide_window(self: &Rc<Self>) {
+        self.flush_task();
+        if let Some(source) = self.note_save_source.borrow_mut().take() {
+            source.remove();
+        }
+        self.save_daily();
+        self.window_visible.set(false);
+        self.window.set_visible(false);
+    }
+
+    fn toggle_visible(self: &Rc<Self>) {
         if self.window_visible.get() {
-            self.window_visible.set(false);
-            self.window.set_visible(false);
+            self.hide_window();
         } else {
             self.window_visible.set(true);
             self.window.set_visible(true);
@@ -670,6 +707,7 @@ impl App {
     }
 
     fn open_coach(self: &Rc<Self>) {
+        state::set("coach_open", json!(true));
         if let Some(window) = self.coach_window.borrow().as_ref() {
             window.present();
             return;
@@ -686,10 +724,7 @@ impl App {
         tagline: gtk::Label,
     ) {
         let app = Rc::clone(self);
-        close.connect_clicked(move |_| {
-            app.window_visible.set(false);
-            app.window.set_visible(false);
-        });
+        close.connect_clicked(move |_| app.hide_window());
         let app = Rc::clone(self);
         workspace.connect_clicked(move |_| {
             app.task_stack.set_visible_child_name("list");
@@ -732,6 +767,7 @@ impl App {
                     return;
                 }
                 *app.task_filter.borrow_mut() = key.clone();
+                state::set_str("task_filter", &key);
                 for (other_key, other) in &app.task_filters {
                     other.set_active(other_key == &key);
                 }
@@ -748,12 +784,17 @@ impl App {
                 }
             });
             let app = Rc::clone(self);
-            self.detail_back.connect_clicked(move |_| {
-                app.task_filter_row.set_visible(true);
-                app.task_stack.set_visible_child_name("list");
-            });
+            self.detail_back
+                .connect_clicked(move |_| app.close_task_detail());
             let app = Rc::clone(self);
-            self.task_save.connect_clicked(move |_| app.save_task());
+            self.task_save
+                .connect_clicked(move |_| app.close_task_detail());
+            let app = Rc::clone(self);
+            self.task_title
+                .buffer()
+                .connect_changed(move |_| app.task_changed());
+            let app = Rc::clone(self);
+            self.task_due.connect_changed(move |_| app.task_changed());
             let app = Rc::clone(self);
             self.task_archive
                 .connect_clicked(move |_| app.archive_task());
@@ -840,6 +881,31 @@ impl App {
             });
         }
 
+        {
+            let app = Rc::clone(self);
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    if app.task_stack.visible_child_name().as_deref() == Some("detail") {
+                        app.close_task_detail();
+                    } else if let Some(coach) = app.coach_window.borrow().as_ref() {
+                        if coach.is_visible() {
+                            coach.set_visible(false);
+                            state::set("coach_open", json!(false));
+                        } else {
+                            app.hide_window();
+                        }
+                    } else {
+                        app.hide_window();
+                    }
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            self.window.add_controller(keys);
+        }
+
         self.watch_core();
         #[cfg(target_os = "linux")]
         start_tray(Rc::clone(self));
@@ -888,6 +954,33 @@ impl App {
         self.refresh_library();
     }
 
+    fn restore(self: &Rc<Self>) {
+        if let Some(filter) = state::get_string("task_filter") {
+            *self.task_filter.borrow_mut() = filter.clone();
+            for (key, button) in &self.task_filters {
+                button.set_active(key == &filter);
+            }
+        }
+        if let Some(tag) = state::get_string("tag_filter") {
+            *self.tag_filter.borrow_mut() = Some(tag);
+        }
+        self.render_tasks();
+        if let Some(date) = state::get_string("note_date") {
+            if let Ok(date) = NaiveDate::parse_from_str(&date, "%Y-%m-%d") {
+                self.note_date.set(date);
+                self.load_daily();
+            }
+        }
+        if let Some(id) = state::get_string("selected_task") {
+            if !id.is_empty() {
+                self.open_task(&id);
+            }
+        }
+        if state::get("coach_open").as_bool().unwrap_or(false) {
+            self.open_coach();
+        }
+    }
+
     // ---------- Tasks ----------
 
     fn refresh_tasks(self: &Rc<Self>) {
@@ -903,6 +996,7 @@ impl App {
     fn filtered_tasks(&self) -> Vec<Value> {
         let today = Local::now().date_naive();
         let filter = self.task_filter.borrow().clone();
+        let tag = self.tag_filter.borrow().clone();
         let mut tasks: Vec<Value> = self
             .tasks
             .borrow()
@@ -918,7 +1012,14 @@ impl App {
                     "all" => !archived,
                     "done" => done && !archived,
                     "archive" => archived,
-                    "tags" => !archived,
+                    "tags" => {
+                        !archived
+                            && tag.as_ref().is_none_or(|tag| {
+                                task["tags"].as_array().is_some_and(|tags| {
+                                    tags.iter().any(|item| item.as_str() == Some(tag))
+                                })
+                            })
+                    }
                     _ => !done && !archived,
                 }
             })
@@ -938,6 +1039,13 @@ impl App {
             self.task_list.remove(&child);
         }
         let tasks = self.filtered_tasks();
+        let tags_mode = self.task_filter.borrow().as_str() == "tags";
+        self.tag_scroll.set_visible(tags_mode);
+        let tag_count = if tags_mode {
+            self.render_tag_cloud()
+        } else {
+            0
+        };
         let today = Local::now().date_naive();
         let mut groups: Vec<(String, Vec<&Value>)> = Vec::new();
         for task in &tasks {
@@ -993,10 +1101,83 @@ impl App {
                     .is_some_and(|due| due < today_date)
         });
         self.task_attention.set_visible(overdue);
-        self.task_count
-            .set_label(&format!("{open} open · {} shown", tasks.len()));
+        if tags_mode {
+            self.task_count
+                .set_label(&format!("{tag_count} tags · {} tasks", tasks.len()));
+        } else {
+            self.task_count
+                .set_label(&format!("{open} open · {} shown", tasks.len()));
+        }
         self.status_left
             .set_label(&format!("{open} open · local workspace"));
+    }
+
+    fn render_tag_cloud(self: &Rc<Self>) -> usize {
+        while let Some(child) = self.tag_cloud.first_child() {
+            self.tag_cloud.remove(&child);
+        }
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for task in self.tasks.borrow().iter() {
+            if task["archived"].as_bool().unwrap_or(false) {
+                continue;
+            }
+            if let Some(tags) = task["tags"].as_array() {
+                for tag in tags {
+                    if let Some(tag) = tag.as_str() {
+                        *counts.entry(tag.to_string()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let selected = self.tag_filter.borrow().clone();
+        if selected.is_some() {
+            let clear = gtk::Button::with_label("× clear");
+            clear.add_css_class("tag-pill");
+            clear.add_css_class("tag-clear");
+            self.tag_cloud.append(&clear);
+            let app = Rc::clone(self);
+            clear.connect_clicked(move |_| {
+                *app.tag_filter.borrow_mut() = None;
+                state::set("tag_filter", Value::Null);
+                let app = Rc::clone(&app);
+                glib::timeout_add_local_once(Duration::from_millis(1), move || app.render_tasks());
+            });
+        }
+        if counts.is_empty() {
+            let empty = label("No tags yet", "library-meta");
+            empty.set_margin_top(8);
+            self.tag_cloud.append(&empty);
+            return 0;
+        }
+        let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
+        entries.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+        for (tag, count) in &entries {
+            let button = gtk::ToggleButton::new();
+            button.add_css_class("tag-pill");
+            button.add_css_class(&format!("tag-size-{}", (*count).min(6)));
+            let text = label(&format!("#{tag}"), "tag-label");
+            button.set_child(Some(&text));
+            button.set_active(selected.as_deref() == Some(tag.as_str()));
+            button.set_tooltip_text(Some(&format!("{count} tasks")));
+            self.tag_cloud.append(&button);
+            let app = Rc::clone(self);
+            let tag = tag.clone();
+            button.connect_toggled(move |button| {
+                let value = if button.is_active() {
+                    Some(tag.clone())
+                } else {
+                    None
+                };
+                *app.tag_filter.borrow_mut() = value.clone();
+                state::set(
+                    "tag_filter",
+                    value.as_ref().map(|tag| json!(tag)).unwrap_or(Value::Null),
+                );
+                let app = Rc::clone(&app);
+                glib::timeout_add_local_once(Duration::from_millis(1), move || app.render_tasks());
+            });
+        }
+        entries.len()
     }
 
     fn task_row(self: &Rc<Self>, task: &Value) {
@@ -1021,6 +1202,9 @@ impl App {
         text.set_hexpand(true);
         let task_title = label(title, "task-title");
         task_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        task_title.set_wrap(true);
+        task_title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        task_title.set_lines(2);
         task_title.set_width_chars(1);
         task_title.set_hexpand(true);
         if done {
@@ -1064,59 +1248,96 @@ impl App {
             }
         };
         let task = &result["task"];
+        if let Some(source) = self.task_save_source.borrow_mut().take() {
+            source.remove();
+        }
+        self.task_loading.set(true);
         self.task_title
+            .buffer()
             .set_text(task["title"].as_str().unwrap_or(""));
         self.task_due.set_text(task["due"].as_str().unwrap_or(""));
         self.task_body
             .buffer()
             .set_text(task["body"].as_str().unwrap_or(""));
+        self.task_loading.set(false);
         *self.selected_task.borrow_mut() = Some(id.to_string());
+        state::set_str("selected_task", id);
         self.task_filter_row.set_visible(false);
         self.task_stack.set_visible_child_name("detail");
     }
 
-    fn save_task(self: &Rc<Self>) {
+    fn task_changed(self: &Rc<Self>) {
+        if self.task_loading.get() || self.selected_task.borrow().is_none() {
+            return;
+        }
+        if let Some(source) = self.task_save_source.borrow_mut().take() {
+            source.remove();
+        }
+        let app = Rc::clone(self);
+        let source = glib::timeout_add_local_once(Duration::from_millis(700), move || {
+            app.save_task(false);
+            *app.task_save_source.borrow_mut() = None;
+        });
+        *self.task_save_source.borrow_mut() = Some(source);
+    }
+
+    fn save_task(self: &Rc<Self>, close: bool) {
         let Some(id) = self.selected_task.borrow().clone() else {
             return;
         };
-        let body = self
-            .task_body
-            .buffer()
-            .text(
-                &self.task_body.buffer().start_iter(),
-                &self.task_body.buffer().end_iter(),
-                true,
-            )
-            .to_string();
+        let title = buffer_text(&self.task_title.buffer()).trim().to_string();
+        if title.is_empty() {
+            if close {
+                self.notify("A task needs a title");
+            }
+            return;
+        }
+        let body = buffer_text(&self.task_body.buffer());
+        let due = self.task_due.text().to_string();
         match self.client.call(
             "tasks.set",
-            json!({
-                "id": id,
-                "title": self.task_title.text().as_str(),
-                "body": body,
-                "due": self.task_due.text().as_str()
-            }),
+            json!({"id": id, "title": title, "body": body, "due": due}),
         ) {
             Ok(_) => {
-                self.notify("Task saved");
                 self.refresh_tasks();
-                self.task_filter_row.set_visible(true);
-                self.task_stack.set_visible_child_name("list");
+                if close {
+                    self.finish_task_detail();
+                }
             }
             Err(error) => self.notify(&error),
         }
     }
 
+    fn flush_task(self: &Rc<Self>) {
+        if let Some(source) = self.task_save_source.borrow_mut().take() {
+            source.remove();
+        }
+        if self.selected_task.borrow().is_some() {
+            self.save_task(false);
+        }
+    }
+
+    fn finish_task_detail(self: &Rc<Self>) {
+        *self.selected_task.borrow_mut() = None;
+        state::set_str("selected_task", "");
+        self.task_filter_row.set_visible(true);
+        self.task_stack.set_visible_child_name("list");
+    }
+
+    fn close_task_detail(self: &Rc<Self>) {
+        self.flush_task();
+        self.finish_task_detail();
+    }
+
     fn archive_task(self: &Rc<Self>) {
+        self.flush_task();
         let Some(id) = self.selected_task.borrow().clone() else {
             return;
         };
         match self.client.call("tasks.archive", json!({"id": id})) {
             Ok(_) => {
-                *self.selected_task.borrow_mut() = None;
+                self.finish_task_detail();
                 self.refresh_tasks();
-                self.task_filter_row.set_visible(true);
-                self.task_stack.set_visible_child_name("list");
                 self.notify("Task archived");
             }
             Err(error) => self.notify(&error),
@@ -1219,11 +1440,13 @@ impl App {
     fn shift_note_day(self: &Rc<Self>, days: i64) {
         self.note_date
             .set(self.note_date.get() + ChronoDuration::days(days));
+        state::set_str("note_date", &self.note_date.get().to_string());
         self.load_daily();
     }
 
     fn go_note_today(self: &Rc<Self>) {
         self.note_date.set(Local::now().date_naive());
+        state::set_str("note_date", &self.note_date.get().to_string());
         self.load_daily();
     }
 
@@ -1655,7 +1878,7 @@ impl App {
         actions.set_halign(gtk::Align::End);
         let close = gtk::Button::with_label("Close");
         close.add_css_class("tab");
-        let save = gtk::Button::with_label("Save");
+        let save = gtk::Button::with_label("Done");
         save.add_css_class("tab");
         actions.append(&close);
         actions.append(&save);
@@ -1665,32 +1888,104 @@ impl App {
         handle.set_child(Some(&column));
         window.set_child(Some(&handle));
 
-        let handle = window.clone();
-        close.connect_clicked(move |_| handle.close());
-        let handle = window.clone();
-        head_close.connect_clicked(move |_| handle.close());
-        {
-            let app = Rc::clone(self);
-            let window = window.clone();
-            let title = title.clone();
-            let buffer = buffer.clone();
-            let note_id = id.to_string();
-            save.connect_clicked(move |_| {
+        let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let client = self.client.clone();
+        let note_id = id.to_string();
+        let title_for_save = title.clone();
+        let buffer_for_save = buffer.clone();
+        let flush: Rc<dyn Fn()> = {
+            let timer = Rc::clone(&timer);
+            let client = client.clone();
+            let note_id = note_id.clone();
+            let title = title_for_save.clone();
+            let buffer = buffer_for_save.clone();
+            Rc::new(move || {
+                if let Some(source) = timer.borrow_mut().take() {
+                    source.remove();
+                }
+                let title_text = title.text().trim().to_string();
+                if title_text.is_empty() {
+                    return;
+                }
                 let text = buffer
                     .text(&buffer.start_iter(), &buffer.end_iter(), true)
                     .to_string();
-                match app.client.call(
+                let _ = client.call(
                     "notes.save",
-                    json!({"id": note_id, "title": title.text().as_str(), "body": text}),
-                ) {
-                    Ok(_) => {
-                        app.refresh_library();
-                        app.notify("Note saved");
-                        window.close();
-                    }
-                    Err(error) => app.notify(&error),
+                    json!({"id": note_id, "title": title_text, "body": text}),
+                );
+            })
+        };
+        let schedule: Rc<dyn Fn()> = {
+            let timer = Rc::clone(&timer);
+            let flush = Rc::clone(&flush);
+            Rc::new(move || {
+                if let Some(source) = timer.borrow_mut().take() {
+                    source.remove();
+                }
+                let flush = Rc::clone(&flush);
+                let timer_handle = Rc::clone(&timer);
+                let source = glib::timeout_add_local_once(Duration::from_millis(700), move || {
+                    flush();
+                    *timer_handle.borrow_mut() = None;
+                });
+                *timer.borrow_mut() = Some(source);
+            })
+        };
+        title.connect_changed({
+            let schedule = Rc::clone(&schedule);
+            move |_| schedule()
+        });
+        buffer.connect_changed({
+            let schedule = Rc::clone(&schedule);
+            move |_| schedule()
+        });
+
+        {
+            let app = Rc::clone(self);
+            let window = window.clone();
+            let flush = Rc::clone(&flush);
+            close.connect_clicked(move |_| {
+                flush();
+                app.refresh_library();
+                window.close();
+            });
+        }
+        {
+            let app = Rc::clone(self);
+            let window = window.clone();
+            let flush = Rc::clone(&flush);
+            head_close.connect_clicked(move |_| {
+                flush();
+                app.refresh_library();
+                window.close();
+            });
+        }
+        {
+            let app = Rc::clone(self);
+            let window = window.clone();
+            let flush = Rc::clone(&flush);
+            save.connect_clicked(move |_| {
+                flush();
+                app.refresh_library();
+                window.close();
+            });
+        }
+        {
+            let window_for_close = window.clone();
+            let flush = Rc::clone(&flush);
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    flush();
+                    window_for_close.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
                 }
             });
+            window.add_controller(keys);
         }
         window.present();
     }
@@ -1793,6 +2088,12 @@ fn task_meta(task: &Value) -> String {
         }
     }
     parts.join("  ")
+}
+
+fn buffer_text(buffer: &gtk::TextBuffer) -> String {
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), true)
+        .to_string()
 }
 
 fn format_time(seconds: f64) -> String {

@@ -133,6 +133,42 @@ row.task-row:selected {
   color: @sat_faded;
 }
 
+.tag-pill {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  box-shadow: none;
+  color: @sat_muted;
+  padding: 2px 9px;
+}
+
+.tag-pill:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: @sat_text;
+}
+
+.tag-pill:checked {
+  background-color: rgba(212, 169, 78, 0.16);
+  border-color: rgba(212, 169, 78, 0.45);
+  color: @sat_text;
+}
+
+.tag-label {
+  font-family: "Fira Code";
+  font-size: 11px;
+}
+
+.tag-size-1 .tag-label { font-size: 10px; }
+.tag-size-2 .tag-label { font-size: 11px; }
+.tag-size-3 .tag-label { font-size: 12px; }
+.tag-size-4 .tag-label { font-size: 13px; }
+.tag-size-5 .tag-label { font-size: 14px; }
+.tag-size-6 .tag-label { font-size: 15px; }
+
+.tag-clear {
+  color: @sat_faded;
+}
+
 .check-circle {
   min-width: 18px;
   min-height: 18px;
