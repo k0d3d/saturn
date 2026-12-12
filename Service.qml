@@ -22,6 +22,18 @@ Item {
     property bool storagePrepared: false
     property string error: ""
     property string notice: ""
+    readonly property alias coach: coachController
+    CoachStore { id: coachController; ready: root.ready }
+    onRevisionChanged: if (ready) coachMemoryDelay.restart()
+    Timer {
+        id: coachMemoryDelay
+        interval: 30000
+        onTriggered: {
+            if (coachController.busy) { restart(); return; }
+            if (root.workspace.settings && root.workspace.settings.llm && root.workspace.settings.llm.enabled === false) return;
+            coachController.invoke("memory", []);
+        }
+    }
     property string notesQuery: ""
     // UI-local navigation target. It never touches workspace.json.
     property string notesSelection: ""
@@ -160,10 +172,13 @@ Item {
         if(view === "close") { eachWindow(w => { w.commandOpen=false; w.dashboardOpen=false; w.close(); }); return; }
         notesSelection = target || "";
         eachFocusedWindow(w => {
-            w.workspacePanel.connectionsOpen=false; w.workspacePanel.insights=false; w.workspacePanel.notesOpen=false;
+            // Restore must not undo an explicitly requested pane.
+            w.workspacePanel.requestedView = view;
+            w.workspacePanel.connectionsOpen=false; w.workspacePanel.insights=false; w.workspacePanel.notesOpen=false; w.workspacePanel.coachOpen=false;
             if(view === "notes") w.workspacePanel.notesOpen=true;
             else if(view === "connections") w.workspacePanel.connectionsOpen=true;
             else if(view === "insights") w.workspacePanel.insights=true;
+            else if(view === "coach") w.workspacePanel.coachOpen=true;
             w.commandOpen=false; w.open();
         });
     }
@@ -680,6 +695,13 @@ Item {
         function open(): void { root.eachFocusedWindow(w => w.open()); }
         function close(): void { root.eachWindow(w => { w.commandOpen = false; w.dashboardOpen = false; w.close(); }); }
         function dashboard(): void { root.eachFocusedWindow(w => w.openDashboard()); }
+        function coach(): void { root.showPulse("coach"); }
+        function coachSource(id: string): void {
+            root.coach.selectSource(id);
+            root.showPulse("coach");
+            // Opening restores the saved source, so the requested one wins.
+            if (root.coach.selected !== id) root.coach.selectSource(id);
+        }
         function toggle(): void { root.eachFocusedWindow(w => { if (w.commandOpen) w.commandOpen = false; else w.openCommand(); }); }
         function command(): void { root.eachFocusedWindow(w => w.openCommand()); }
         function tab(name: string): void { root.eachFocusedWindow(w => { w.workspacePanel.insights = name === "Insights"; w.open(); }); }

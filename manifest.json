@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "k0d3d.saturn",
   "name": "Saturn",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": "k0d3d",
   "description": "A themed Omarchy workspace for tasks, notes, focus, calendar and mail.",
   "kinds": [

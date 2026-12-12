@@ -95,6 +95,48 @@ screencopy route works across the compositors Omarchy supports without editing
 Hyprland config. The trade-off is that the blurred desktop is a snapshot from
 open, not a live view. It keeps input latency predictable.
 
+## Coach
+
+Coach is a pane, not a card: it is opened when you want it and closed when you
+are done. The top bar gains a **Coach** tab beside Insights and Connections; the
+five-card grid and keys `1`–`5` are untouched. `Esc` returns to the workspace the
+same way the other panes do.
+
+Coach is watch/read-first: a compact source shelf on wide desktops, the main
+video or book in the center, and a bounded coaching panel alongside. Videos play
+in full; choosing an idea expands its explanation without interrupting playback.
+**Watch moment** explicitly seeks and resumes. Transcript timestamps also seek.
+Books expose the full text, with **Read passage** jumping to the cited section.
+
+**Library** and **Kept** use bounded tiles. **Add source** opens a compact,
+labeled form for a video link and optional focus, or a book picker. Pasting only
+edits the field; submission is explicit. Buttons have visible hit areas and
+keyboard focus, and the conversation composer supports multiple lines.
+
+The coaching panel switches between chronological **Moments** and
+**Conversation**. Expanded moments show **Why this fits you**, **Keep**, and
+**Not relevant**. Generated guidance is stored per section so Cancel and Resume
+never repeat finished work; Keep marks an idea for the Kept view. A dismissed
+idea is hidden with an **Undo** affordance, and both kept and dismissed titles
+are named in later section reviews so Coach does not re-offer what was rejected.
+Model configuration and memory have no UI here.
+
+Playback position is kept per source, along with unsent drafts (the add-source
+link, focus and question) and scroll positions for the transcript, moments,
+shelf and conversation. Reopening Coach seeks to the saved position without
+starting playback; only an explicit action plays the video.
+
+Memory has no surface yet, by design. Coach writes it, reviews it before each
+run, and the pane never shows it. When the Memory surface ships it reads the
+same store; nothing else has to change.
+
+The player is lazy-loaded for video sources and pauses when Coach is hidden or
+the user returns to Library. Playback starts only on an explicit action. Stream
+resolution has its own process, loader, error message and retry action; Qt media
+loading, buffering and stalls show a loader too. Opening sources and foreground
+coaching jobs have distinct loading indicators. Review progress lives in the
+header so it does not push the player or actions around.
+
 ## Performance budget
 
 - One blur effect, active only while the workspace is visible.
@@ -159,15 +201,13 @@ list to that tag, shows a clear control, and updates the tab counts; clicking it
 again clears the filter. Below the body, `CONNECTED` lists the selected task's
 graph neighbours (tasks and notes), each clickable.
 
-Tags come from the model, not from splitting the title. Adding or renaming a
-task queues a quick OpenCode/DeepSeek pass, so the tags land within seconds, and
-a 15-minute sweep catches anything missed. The model is told to prefer
-established tags, which keeps the cloud consolidating instead of coining a new
-word for every task, and it drops verbs like add, write or use. Tags you set by
-hand are handed back as the current tags and survive when they fit. `saturn tags
-retag` clears a cloud built by the old word-split pass and rebuilds it from the
-titles. Those tags are the graph nodes, so retagging also redraws `CONNECTED`.
-Model settings live in `workspace.settings.llm` until a settings screen exists.
+Tags arrive in two passes. Adding or renaming a task derives them instantly from
+the title's meaningful words — no syntax to learn, and the words stay in the
+title. An hourly timer asks OpenCode's DeepSeek model at configured hours to
+refine them against the existing tag vocabulary; curated tags are preserved.
+Those tags are the graph nodes, so refining them also redraws `CONNECTED`. The
+schedule and model live in `workspace.settings.llm` until a settings screen
+exists.
 
 ## Events card
 

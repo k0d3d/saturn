@@ -30,10 +30,28 @@ PanelWindow {
     readonly property real uiScale: compact ? 0.82 : 1
     property string taskView: "Today"
     property bool insights: false
+    property bool coachOpen: false
+    property bool coachLoaded: false
+    property var restoreCoach: ({})
+    // Set by showPulse() just before opening; wins over the saved state once.
+    property string requestedView: ""
+    // Kept live by the pane so saveState() never has to reach into it.
+    readonly property var coachState: coachLoader.item && coachLoader.item.savedState
+        ? coachLoader.item.savedState : ({section: "library", source: "", advice: "", url: "", focus: "",
+            question: "", transcript: -1, moments: -1, shelfY: 0, conversationY: 0, positions: ({})})
+    onCoachOpenChanged: {
+        store.coach.active = coachOpen && visible;
+        if (coachOpen) { coachLoaded = true; connectionsOpen = false; insights = false; notesOpen = false; focusedCard = ""; }
+        else saveState();
+    }
+    Connections {
+        target: dash
+        function onVisibleChanged() { dash.store.coach.active = dash.coachOpen && dash.visible; }
+    }
     property bool notesOpen: false
     property bool notesLoaded: false
     onNotesOpenChanged: if (notesOpen) {
-        connectionsOpen = false; insights = false;
+        connectionsOpen = false; insights = false; coachOpen = false;
         focusedCard = "notes";
         if (store.notesSelection) viewNote(store.notesSelection);
         else showNotes("board");
@@ -41,9 +59,9 @@ PanelWindow {
     }
     property bool connectionsOpen: false
     property bool connectionsLoaded: false
-    onConnectionsOpenChanged: if (connectionsOpen) { notesOpen=false; insights=false; connectionsLoaded=true; }
+    onConnectionsOpenChanged: if (connectionsOpen) { notesOpen=false; insights=false; coachOpen=false; connectionsLoaded=true; }
     property bool mailLoaded: false
-    onInsightsChanged: if (insights) { notesOpen=false; connectionsOpen=false; }
+    onInsightsChanged: if (insights) { notesOpen=false; connectionsOpen=false; coachOpen=false; }
     // Empty means the five-card grid. A role means that card has expanded to
     // the full workspace; no separate collapsed window exists.
     property string focusedCard: ""
@@ -388,6 +406,11 @@ PanelWindow {
     // Escape has to work even when a text field owns focus, so it also exists as
     // a window shortcut instead of only on the page's key handler.
     function handleEscape() {
+        if (dash.coachOpen) {
+            if (coachLoader.item && coachLoader.item.goBack()) return;
+            dash.coachOpen = false;
+            return;
+        }
         if (dash.editingTaskId) { dash.cancelTaskEdit(); return; }
         if (dash.dueTaskId) { dash.dueTaskId = ""; return; }
         if (dash.focusedCard === "notes" && dash.notesView !== "board") { dash.returnToBoard(); return; }
@@ -496,7 +519,19 @@ PanelWindow {
             noteDay: dash.store.noteDay,
             insights: dash.insights,
             connectionsOpen: dash.connectionsOpen,
-            frosted: dash.frosted
+            frosted: dash.frosted,
+            coachOpen: dash.coachOpen,
+            coachSection: dash.coachState.section,
+            coachSource: dash.coachState.source,
+            coachAdvice: dash.coachState.advice,
+            coachUrl: dash.coachState.url,
+            coachFocus: dash.coachState.focus,
+            coachQuestion: dash.coachState.question,
+            coachTranscript: dash.coachState.transcript,
+            coachMoments: dash.coachState.moments,
+            coachShelfY: dash.coachState.shelfY,
+            coachConversationY: dash.coachState.conversationY,
+            coachPositions: dash.coachState.positions
         });
     }
     function restoreState() {
@@ -504,8 +539,24 @@ PanelWindow {
         var saved = dash.store.uiStateFor(dash.screen.name);
         if (!saved || Object.keys(saved).length === 0) return;
         dash.restoringState = true;
-        dash.connectionsOpen = !!saved.connectionsOpen;
-        dash.insights = !!saved.insights;
+        // An explicit request (IPC, command window) outranks the saved pane.
+        var requested = dash.requestedView;
+        dash.requestedView = "";
+        dash.coachOpen = requested ? requested === "coach" : !!saved.coachOpen;
+        if (dash.coachOpen) { dash.coachLoaded = true; dash.store.coach.active = true; }
+        if (saved.coachSource) dash.store.coach.selectSource(saved.coachSource);
+        // The pane restores its own section and advice from these.
+        dash.restoreCoach = {
+            section: saved.coachSection || "library", advice: saved.coachAdvice || "",
+            url: saved.coachUrl || "", focus: saved.coachFocus || "", question: saved.coachQuestion || "",
+            transcript: saved.coachTranscript, moments: saved.coachMoments,
+            shelfY: saved.coachShelfY || 0, conversationY: saved.coachConversationY || 0,
+            positions: saved.coachPositions || ({})
+        };
+        if (coachLoader.item) { coachLoader.item.restore(dash.restoreCoach); dash.restoreCoach = ({}); }
+        dash.connectionsOpen = requested ? requested === "connections" : !!saved.connectionsOpen;
+        dash.insights = requested ? requested === "insights" : !!saved.insights;
+        if (requested && requested !== "coach") dash.coachOpen = false;
         dash.taskView = saved.taskView || "Today";
         dash.selectedTaskId = saved.selectedTaskId || "";
         dash.taskTag = saved.taskTag || "";
@@ -904,7 +955,8 @@ PanelWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Tab { text: "Workspace"; selected: !dash.insights && !dash.connectionsOpen && !dash.notesOpen; onClicked: { dash.focusedCard = ""; dash.notesOpen = false; dash.insights = false; dash.connectionsOpen = false; } }
+                Tab { text: "Workspace"; selected: !dash.insights && !dash.connectionsOpen && !dash.notesOpen && !dash.coachOpen; onClicked: { dash.focusedCard = ""; dash.notesOpen = false; dash.insights = false; dash.connectionsOpen = false; dash.coachOpen = false; } }
+                Tab { text: "Coach"; selected: dash.coachOpen; onClicked: dash.coachOpen = true }
                 Tab { text: "Insights"; selected: dash.insights; onClicked: { dash.focusedCard = ""; dash.insights = true; dash.connectionsOpen = false; } }
                 Tab { text: "Connections"; selected: dash.connectionsOpen; onClicked: { dash.focusedCard = ""; dash.connectionsOpen = true; dash.insights = false; } }
                 Tab { text: dash.frosted ? "Frost" : "Frost off"; selected: dash.frosted; onClicked: dash.frosted = !dash.frosted; ToolTip.visible: hovered; ToolTip.text: "Blur the desktop behind the workspace" }
@@ -912,7 +964,7 @@ PanelWindow {
             }
             Item {
                 id: workspaceGrid
-                visible: !dash.insights && !dash.connectionsOpen && !dash.notesOpen
+                visible: !dash.insights && !dash.connectionsOpen && !dash.notesOpen && !dash.coachOpen
                 onVisibleChanged: if (visible) { opacity = 0; workspaceReveal.start(); }
                 Layout.fillWidth: true; Layout.fillHeight: true
                 readonly property var slots: Visual.grid(width, height)
@@ -2053,6 +2105,18 @@ PanelWindow {
             }
             // Heavy panes are created on first use and then hidden when closed.
             // They never block the initial workspace paint.
+            Loader {
+                id: coachLoader
+                Layout.fillWidth: true; Layout.fillHeight: true
+                active: dash.coachLoaded; asynchronous: true
+                visible: dash.coachOpen && dash.visible
+                onActiveChanged: if (active) setSource("CoachPane.qml", {coach: dash.store.coach});
+                onLoaded: {
+                    if (!item || !dash.restoreCoach.section) return;
+                    item.restore(dash.restoreCoach);
+                    dash.restoreCoach = ({});
+                }
+            }
             Loader {
                 id: connectionsLoader
                 Layout.fillWidth: true; Layout.fillHeight: true

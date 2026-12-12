@@ -1,6 +1,6 @@
 {
   "name": "saturn",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "license": "UNLICENSED",
   "description": "A native, local-first Omarchy workspace for tasks, notes, focus, calendar and mail.",
