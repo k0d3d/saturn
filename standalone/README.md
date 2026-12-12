@@ -4,7 +4,7 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.1 card workspace + Coach.** The GTK app mirrors Saturn's
+Status: **v0.2 card workspace + Coach.** The GTK app mirrors Saturn's
 five-card layout: Tasks, Notepad, Focus, Events and Library, with the warm
 palette, date-grouped tasks, filters, tag meta, a daily note editor, a focus
 dial and editable library notes. Coach is ported: sources, review, moments,
