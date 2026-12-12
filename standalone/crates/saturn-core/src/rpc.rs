@@ -235,9 +235,29 @@ impl Rpc {
                 let workspace = self.store.read()?;
                 Ok((json!({"events": workspace.upcoming_events()}), Vec::new()))
             }
+            "events.add" => {
+                let title = required_string(object, "title")?;
+                if title.trim().is_empty() {
+                    return Err(CoreError::invalid("An event needs a title"));
+                }
+                let start = object.get("start").and_then(Value::as_i64).unwrap_or(0);
+                let end = object
+                    .get("end")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(start + 3_600_000);
+                let event = self.store.mutate(|workspace| {
+                    let event = crate::model::Event::local(&title, start, end);
+                    workspace.events.insert(0, event);
+                    Ok(workspace.events[0].clone())
+                })?;
+                Ok((json!({"event": event}), vec!["events.changed"]))
+            }
             "focus.get" => {
                 let workspace = self.store.read()?;
-                Ok((json!({"focus": workspace.focus}), Vec::new()))
+                Ok((
+                    json!({"focus": workspace.focus, "activity": workspace.activity}),
+                    Vec::new(),
+                ))
             }
             "focus.start" => {
                 let title = object
@@ -506,6 +526,16 @@ mod tests {
         let rpc = rpc("unknown");
         let response = call(&rpc, "nope", json!({}));
         assert_eq!(response["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn local_events_are_added_and_listed() {
+        let rpc = rpc("events");
+        let response = call(&rpc, "events.add", json!({"title": "Review notes"}));
+        assert_eq!(response["result"]["event"]["title"], "Review notes");
+        assert_eq!(response["result"]["event"]["source"], "local");
+        let response = call(&rpc, "events.list", json!({}));
+        assert_eq!(response["result"]["events"].as_array().unwrap().len(), 1);
     }
 
     #[test]

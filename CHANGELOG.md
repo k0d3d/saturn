@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The standalone GTK app is now a card workspace instead of stock tabs: Saturn's warm palette and type, a brand header with rotating taglines, date-grouped tasks with Today/Upcoming/All/Done/Archive/Tags filters, circular checks, tag meta, a debounced daily note with Ctrl+Enter-to-task, an Upcoming/Day events card with an Earlier section, a clickable focus dial with presets, and editable library notes. A Docker dev image builds, tests and screenshots the view without host GTK development packages.
 - Added **Coach**, a pane next to Insights and Connections. Add a YouTube video or an EPUB/PDF/TXT/Markdown book, and Coach finds the parts worth your time, tied to your own tasks, notes and memories. Nothing is analysed until you submit it; typing or pasting a link only fills the field. Each moment shows its transcript timecode or passage and why it fits you, and a kept idea survives.
 - Reworked Coach around watching and reading: the video or book is the main surface with a bounded coaching panel alongside, Library and Kept are tiles rather than full-width rows, and **Add source** is a compact labelled form. Buttons and inputs have proper hit areas, focus and spacing; the model name is no longer shown in the pane.
 - Fixed inline video playback failing with "Could not open file": stream URLs are now resolved with YouTube's embedded client, whose URLs can be opened by a plain media player, with the old client kept as a fallback.

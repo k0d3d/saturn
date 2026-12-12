@@ -147,6 +147,25 @@ pub struct Event {
     pub extra: Map<String, Value>,
 }
 
+impl Event {
+    pub fn local(title: impl Into<String>, start: i64, end: i64) -> Self {
+        let stamp = now_ms();
+        Self {
+            id: new_id(),
+            title: title.into().trim().to_string(),
+            start,
+            end,
+            all_day: false,
+            source: Some("local".to_string()),
+            external_id: None,
+            archived: false,
+            created_at: stamp,
+            updated_at: stamp,
+            extra: Map::new(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Focus {
     #[serde(default = "open_focus")]

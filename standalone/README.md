@@ -4,17 +4,22 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.1 skeleton.** Tasks, notes, local events and focus work end to
-end. Mail, calendar sync, vault sync and AI tags are deliberately absent; they
-stay in the Omarchy plugin.
+Status: **v0.1 card workspace.** The GTK app now mirrors Saturn's five-card
+layout: Tasks, Notepad, Focus, Events and Library, with the warm palette,
+date-grouped tasks, filters, tag meta, a daily note editor, a focus dial and
+editable library notes. Coach is the next port. Mail, calendar sync, vault sync
+and AI tags are deliberately absent; they stay in the Omarchy plugin.
 
 ## Layout
 
 ```
 standalone/
   Cargo.toml                 workspace
+  assets/saturn.png          brand mark embedded in the header
   crates/saturn-core/        model, store, JSON-RPC server, CLI
-  crates/saturn-gtk/         GTK4 + libadwaita view (binary: saturn)
+  crates/saturn-gtk/         GTK4 + libadwaita card workspace (binary: saturn)
+  docker/Dockerfile.dev      GTK + Xvfb + Openbox build/test image
+  packaging/                 .desktop, AppStream metainfo, icon, PKGBUILD
 ```
 
 The core reads and writes the same `$XDG_DATA_HOME/saturn/workspace.json`
@@ -44,6 +49,31 @@ cargo test
 ```
 
 Binaries: `target/release/saturn-core` and `target/release/saturn`.
+
+### Docker dev image
+
+The host does not need GTK development packages. The dev image has GTK,
+libadwaita, Xvfb, Openbox, xdotool and ImageMagick, so the view can be built,
+tested and screenshotted in a container:
+
+```sh
+docker build -t saturn-dev -f docker/Dockerfile.dev docker/
+mkdir -p ~/.cache/saturn-dev/cargo ~/.cache/saturn-dev/target
+
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+  -v "$PWD/..":/repo -v "$HOME/.cache/saturn-dev":/cache \
+  -w /repo/standalone saturn-dev cargo test --workspace
+
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
+  -v "$PWD/..":/repo -v "$HOME/.cache/saturn-dev":/cache \
+  -w /repo/standalone saturn-dev cargo build --workspace
+```
+
+A headless screenshot run uses the same image with `Xvfb`, `openbox` and
+`import`; see the command in the repository history if you need to reproduce
+the layout.
 
 ## Run
 

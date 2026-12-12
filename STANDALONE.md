@@ -158,11 +158,16 @@ cargo run -p saturn-gtk
 
 What exists now: schema-2 workspace load/save with unknown-field preservation,
 file locking and atomic writes; task add/toggle/archive/edit/due; note create
-and edit; local event listing; focus start/stop; settings get/set; a socket
-server with change notifications; and a GTK Tasks/Notes/Events/Focus window.
+and edit; local event listing and creation; focus start/stop; settings get/set;
+a socket server with change notifications; and a GTK card workspace with
+Tasks, Notepad, Focus, Events and Library. The view uses Saturn's own palette
+and type, date-grouped tasks, filters, tag meta, a debounced daily note, an
+Upcoming/Day events card with an Earlier section, a clickable focus dial and
+editable library notes. A `docker/Dockerfile.dev` image builds and screenshots
+the view without host GTK development packages.
 
-What is not built yet: tray and global hotkey, live event subscription in the
-GTK view, graph/insights, and the Omarchy plugin migration to the socket. The
+What is not built yet: Coach, tray and global hotkey, live event subscription
+in the GTK view, graph/insights, and the Omarchy plugin migration to the socket. The
 `.deb` recipe is wired and built in CI.
 
 ## Packaging
@@ -211,7 +216,9 @@ The deferred Omarchy-only code (`imap_provider`, `caldav_provider`,
 ## Phases
 
 1. **Core:** workspace model, JSON-RPC server, events, tests. Local-only. **Done.**
-2. **GTK view:** Tasks, Notes, Events, Focus, tray, hotkey, settings. **Skeleton done; tray and hotkey remain.**
+2. **GTK view:** the five-card workspace, filters, daily note, events, focus
+   dial, library notes. **Card workspace and visual parity done; tray, hotkey
+   and Coach remain.**
 3. **Ubuntu `.deb`** and CI; then the Arch `PKGBUILD`.
 4. **Migrate the Omarchy plugin** to the core API when convenient; until then
    it keeps file locking.
