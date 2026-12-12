@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Saturn
+Comment=Local-first tasks, notes, events and focus
+Exec=saturn
+Icon=io.github.k0d3d.Saturn
+Terminal=false
+Categories=Office;ProjectManagement;Calendar;
+Keywords=tasks;notes;focus;calendar;productivity;
+StartupWMClass=saturn

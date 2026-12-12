@@ -1,0 +1,38 @@
+# Maintainer: k0d3d <michael.rhema@gmail.com>
+# Secondary target. Ubuntu's .deb is the primary package; this builds the same
+# binaries from the repository for Arch users.
+pkgname=saturn-git
+pkgver=r0.41d1d89
+pkgrel=1
+pkgdesc="Local-first tasks, notes, events and focus (standalone GTK app)"
+arch=('x86_64' 'aarch64')
+url="https://saturn.vercel.app/"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'libadwaita' 'glib2')
+makedepends=('cargo' 'pkgconf')
+provides=('saturn')
+conflicts=('saturn')
+source=("$pkgname::git+https://github.com/k0d3d/saturn.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$pkgname/standalone"
+  cargo build --release --workspace --locked
+}
+
+package() {
+  cd "$pkgname/standalone"
+  install -Dm755 target/release/saturn "$pkgdir/usr/bin/saturn"
+  install -Dm755 target/release/saturn-core "$pkgdir/usr/bin/saturn-core"
+  install -Dm644 packaging/io.github.k0d3d.Saturn.desktop \
+    "$pkgdir/usr/share/applications/io.github.k0d3d.Saturn.desktop"
+  install -Dm644 packaging/io.github.k0d3d.Saturn.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.k0d3d.Saturn.metainfo.xml"
+  install -Dm644 packaging/io.github.k0d3d.Saturn.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.k0d3d.Saturn.svg"
+}
