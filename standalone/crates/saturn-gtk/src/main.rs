@@ -6,6 +6,7 @@
 
 mod coach_ui;
 mod rpc;
+mod shortcuts;
 mod state;
 mod theme;
 
@@ -752,6 +753,17 @@ impl App {
         self.coach_button.remove_css_class("nav-active");
     }
 
+    /// Back out of the current surface, then hide the workspace.
+    fn go_back(self: &Rc<Self>) {
+        if self.task_stack.visible_child_name().as_deref() == Some("detail") {
+            self.close_task_detail();
+        } else if self.view_stack.visible_child_name().as_deref() == Some("coach") {
+            self.show_workspace();
+        } else {
+            self.hide_window();
+        }
+    }
+
     fn wire(
         self: &Rc<Self>,
         workspace: gtk::Button,
@@ -917,22 +929,7 @@ impl App {
 
         {
             let app = Rc::clone(self);
-            let keys = gtk::EventControllerKey::new();
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if key == gtk::gdk::Key::Escape {
-                    if app.task_stack.visible_child_name().as_deref() == Some("detail") {
-                        app.close_task_detail();
-                    } else if app.view_stack.visible_child_name().as_deref() == Some("coach") {
-                        app.show_workspace();
-                    } else {
-                        app.hide_window();
-                    }
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            });
-            self.window.add_controller(keys);
+            shortcuts::bind_back(&self.window, Rc::new(move || app.go_back()));
         }
 
         self.watch_core();
@@ -2003,18 +2000,15 @@ impl App {
         {
             let window_for_close = window.clone();
             let flush = Rc::clone(&flush);
-            let keys = gtk::EventControllerKey::new();
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if key == gtk::gdk::Key::Escape {
+            let app = Rc::clone(self);
+            shortcuts::bind_back(
+                &window,
+                Rc::new(move || {
                     flush();
+                    app.refresh_library();
                     window_for_close.close();
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
-                }
-            });
-            window.add_controller(keys);
+                }),
+            );
         }
         window.present();
     }

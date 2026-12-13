@@ -4,7 +4,7 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.5.1 card workspace + Coach.** The GTK app mirrors Saturn's
+Status: **v0.5.2 card workspace + Coach.** The GTK app mirrors Saturn's
 five-card layout: Tasks, Notepad, Focus, Events and Library, with the warm
 palette, date-grouped tasks, filters, tag meta, a daily note editor, a focus
 dial and editable library notes. Coach is ported: sources, review, moments,
@@ -62,7 +62,14 @@ import and the plugin's model-synthesised memory pass are not ported yet.
 pauses after the last. If streaming or seeking fails, Saturn requests just
 the cited range as a temporary clip and plays it in the same pane. Only
 **Open on YouTube** launches a browser. If playback fails, update `yt-dlp`
-and retry; the transcript and moments remain available. A native
+and retry; the transcript and moments remain available.
+
+Back navigation works with the mouse back button, Escape, Delete, Backspace,
+Alt+Backspace and Alt+Left. It steps out of a task, the Coach pane or a dialog
+before hiding the workspace. Plain Delete and Backspace only step back when no
+text field has focus, so typing is never interrupted.
+
+A native
 global-shortcut portal binding is next; bind `saturn toggle` in your desktop's
 keyboard settings for now.
 

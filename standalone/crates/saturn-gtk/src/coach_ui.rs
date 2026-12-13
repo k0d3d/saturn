@@ -1118,18 +1118,8 @@ impl CoachUi {
             });
         }
         {
-            let dialog_for_escape = dialog.clone();
-            let keys = gtk::EventControllerKey::new();
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if key == gtk::gdk::Key::Escape {
-                    dialog_for_escape.close();
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
-                }
-            });
-            dialog.add_controller(keys);
+            let dialog_for_back = dialog.clone();
+            crate::shortcuts::bind_back(&dialog, Rc::new(move || dialog_for_back.close()));
         }
         dialog.present();
     }

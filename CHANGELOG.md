@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added back-navigation shortcuts: the mouse back button, Escape, Delete, Backspace, Alt+Backspace and Alt+Left step out of a task, the Coach pane or a dialog before hiding the workspace. Plain Delete and Backspace leave text editing alone.
+
 - Coach is now a pane inside the standalone app's main window instead of a separate floating window. The Workspace/Coach tabs share the header and window, Escape returns to the workspace, and the selected source is highlighted in the shelf.
 - Watch moment plays the cited passage inside Saturn, downloading a temporary clip if streaming or seeking fails. Only the separate Open on YouTube button launches a browser. Coach highlights the active moment, formats "Why this fits you" as a labelled section and shows spinners during imports, reviews and video loading.
 - The standalone app now remembers its UI state across launches (task filter, tag filter, selected task, note day, and the Coach window, source and tabs) in its own `standalone-ui.json`. Escape backs out of a task or Coach and then hides the window. Task and library-note edits auto-save, so the Save buttons are now Done. Task titles wrap to multiple lines in the list and detail editor, and the Tags tab is a real tag cloud that filters the list.
