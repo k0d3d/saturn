@@ -210,9 +210,12 @@ non-zero exit code. Use real ids from a list call; never guess them.
 | `tasks.toggle`, `tasks.archive`, `tasks.restore` | `{id}` | `{task}` |
 | `notes.list` | — | `{daily, library}` |
 | `notes.save` | `{title, body, id?, date?, tags?, pinned?}` | `{note}` |
+| `notes.archive`, `notes.restore` | `{id}` | `{note}` |
 | `notes.daily` | `{date, body}` | empty body removes the day |
-| `events.list` | — | `{events}` |
-| `events.add` | `{title, start?, end?}` | `{event}`; timestamps are epoch milliseconds |
+| `events.list` | — | `{events}` (includes `kind: "content"` items with `channel`, `status`, `notes`, `noteId`) |
+| `events.add` | `{title, start?, end?, allDay?, kind?, channel?, status?, notes?, noteId?, taskId?}` | `{event}`; timestamps are epoch milliseconds |
+| `events.set` | `{id, ...}` | updates event/content fields (pipeline `status`: `idea\|scripted\|production\|ready\|published`) |
+| `events.archive` | `{id}` | archives an event or content idea |
 | `focus.get`, `focus.start`, `focus.stop`, `focus.update` | see README | `{focus}` |
 | `settings.get`, `settings.set` | `{patch}` | `{settings}` (recursive merge) |
 | `coach.list` | — | `{sources, status, model}` |

@@ -4,13 +4,22 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.5.3 card workspace + Coach.** The GTK app mirrors Saturn's
-five-card layout: Tasks, Notepad, Focus, Events and Library, with the warm
-palette, date-grouped tasks, filters, tag meta, a daily note editor, a focus
-dial and editable library notes. Coach is ported: sources, review, moments,
-conversation and inline video. There is a tray icon, `saturn toggle`, and live
-socket updates. Mail, calendar sync, vault sync and AI tags remain in the
-Omarchy plugin.
+Status: **v0.6.0 4-space studio (Today · Notes · Calendar · Coach).** The GTK
+app uses Saturn's warm editorial palette across four dedicated spaces:
+- **Today** — 3-column command center with date-grouped Tasks, Quick Daily
+  Capture, Focus dial, and a full-height Schedule & Content feed.
+- **Notes** — Obsidian-style 2-pane Notes Studio with instant search, tags,
+  Daily filter, Reading / Split / Edit Markdown modes, live syntax styling,
+  interactive checklists, and `Ctrl+V` pasted images saved in
+  `~/.local/share/saturn/assets/`.
+- **Calendar** — Month & Agenda planner combining Events, Due Tasks, and
+  structured Content Ideas (`channel`, pipeline `status`, agent `notes`,
+  `noteId`) readable by AI agents over JSON-RPC.
+- **Coach** — sources, evidence-linked memory synthesis, moments, conversation,
+  and inline video playback.
+
+There is a tray icon, `saturn toggle`, and live socket updates. Mail, calendar
+sync, vault sync and AI tags remain in the Omarchy plugin.
 
 ## Layout
 
@@ -162,8 +171,12 @@ Mutations broadcast a notification to every connected view.
 | `tasks.restore` | `{id}` | `{task}` |
 | `notes.list` | — | `{daily, library}` |
 | `notes.save` | `{id?, title, body, date?, tags?, pinned?}` | `{note}` |
+| `notes.archive`, `notes.restore` | `{id}` | `{note}` |
 | `notes.daily` | `{date, body}` | `{ok}`; empty body removes the day |
 | `events.list` | — | `{events}` (local, not archived, by start) |
+| `events.add` | `{title, start?, end?, allDay?, kind?, channel?, status?, notes?, noteId?, taskId?}` | `{event}` (`kind: "event" \| "content"`) |
+| `events.set` | `{id, title?, start?, end?, allDay?, kind?, channel?, status?, notes?, noteId?, taskId?}` | `{event}` |
+| `events.archive` | `{id}` | `{event}` |
 | `focus.get` | — | `{focus}` |
 | `focus.start` | `{title?, duration?}` | `{focus}` |
 | `focus.stop` | — | `{focus}` |

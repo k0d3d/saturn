@@ -4,7 +4,10 @@
 //! JSON-RPC calls over the local socket. This file is the card workspace:
 //! Tasks, Notepad, Focus, Events and a Library shelf.
 
+mod calendar_ui;
 mod coach_ui;
+mod markdown;
+mod notes_ui;
 mod rpc;
 mod shortcuts;
 mod state;
@@ -72,6 +75,7 @@ struct App {
     note_prev: gtk::Button,
     note_next: gtk::Button,
     note_today: gtk::Button,
+    note_open_studio: gtk::Button,
     new_note: gtk::Button,
     events_list: gtk::ListBox,
     events_count: gtk::Label,
@@ -79,6 +83,7 @@ struct App {
     event_today: Cell<bool>,
     event_upcoming: gtk::ToggleButton,
     event_day: gtk::ToggleButton,
+    open_calendar_btn: gtk::Button,
     focus_time: gtk::Label,
     focus_hint: gtk::Label,
     focus_title: gtk::Label,
@@ -91,11 +96,13 @@ struct App {
     focus_presets: Vec<(&'static str, gtk::Button)>,
     focus_custom: gtk::Entry,
     focus_click: gtk::GestureClick,
-    library_list: gtk::ListBox,
-    library_count: gtk::Label,
     view_stack: gtk::Stack,
-    workspace_button: gtk::Button,
+    today_button: gtk::Button,
+    notes_button: gtk::Button,
+    calendar_button: gtk::Button,
     coach_button: gtk::Button,
+    notes_ui: RefCell<Option<Rc<notes_ui::NotesUi>>>,
+    calendar_ui: RefCell<Option<Rc<calendar_ui::CalendarUi>>>,
     coach: RefCell<Option<Rc<coach_ui::CoachUi>>>,
     hold: RefCell<Option<gtk::gio::ApplicationHoldGuard>>,
     window_visible: Cell<bool>,
@@ -291,19 +298,21 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     header.append(&spacer);
-    let nav = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    let nav = gtk::Box::new(gtk::Orientation::Horizontal, 18);
     nav.set_valign(gtk::Align::Center);
-    let workspace = gtk::Button::with_label("Workspace");
-    workspace.add_css_class("nav");
-    workspace.add_css_class("nav-active");
-    nav.append(&workspace);
-    let mut nav_buttons = Vec::new();
-    for name in ["Coach", "Insights", "Connections", "Frost"] {
-        let button = gtk::Button::with_label(name);
-        button.add_css_class("nav");
-        nav.append(&button);
-        nav_buttons.push((name, button));
-    }
+    let today_button = gtk::Button::with_label("Today");
+    today_button.add_css_class("nav");
+    today_button.add_css_class("nav-active");
+    let notes_button = gtk::Button::with_label("Notes");
+    notes_button.add_css_class("nav");
+    let calendar_button = gtk::Button::with_label("Calendar");
+    calendar_button.add_css_class("nav");
+    let coach_button = gtk::Button::with_label("Coach");
+    coach_button.add_css_class("nav");
+    nav.append(&today_button);
+    nav.append(&notes_button);
+    nav.append(&calendar_button);
+    nav.append(&coach_button);
     header.append(&nav);
     let close = gtk::Button::with_label("×");
     close.add_css_class("window-close");
@@ -414,14 +423,16 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     task_stack.add_named(&detail_page, Some("detail"));
     task_body.append(&task_stack);
 
-    // Notepad card.
-    let (note_card, note_header, note_body) = card("Notepad");
-    let note_meta = label("DAILY HUB", "card-count");
-    note_meta.set_hexpand(true);
-    note_meta.set_halign(gtk::Align::End);
-    note_header.append(&note_meta);
+    // Notepad card (Quick Daily Capture, linked to Notes Studio).
+    let (note_card, note_header, note_body) = card("Daily capture");
+    let note_open_studio = gtk::Button::with_label("Notes ↗");
+    note_open_studio.add_css_class("tab");
+    let note_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    note_spacer.set_hexpand(true);
     let new_note = gtk::Button::with_label("+ New note");
     new_note.add_css_class("tab");
+    note_header.append(&note_spacer);
+    note_header.append(&note_open_studio);
     note_header.append(&new_note);
     let note_date_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let note_prev = gtk::Button::with_label("‹");
@@ -448,27 +459,30 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     let note_footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let note_words = label("0 words", "library-meta");
     note_words.set_hexpand(true);
-    let note_hint = label("Ctrl+Enter → task", "library-meta");
+    let note_hint = label("Markdown & images in Notes ↗", "library-meta");
     note_hint.set_halign(gtk::Align::End);
     note_footer.append(&note_words);
     note_footer.append(&note_hint);
     note_body.append(&note_footer);
 
-    // Events card.
-    let (event_card, event_header, event_body) = card("Events");
+    // Schedule & Content Pipeline card (full-height right column).
+    let (event_card, event_header, event_body) = card("Schedule & content");
     let events_count = label("", "card-count");
     events_count.set_hexpand(true);
     events_count.set_halign(gtk::Align::End);
+    let open_calendar_btn = gtk::Button::with_label("Calendar ↗");
+    open_calendar_btn.add_css_class("tab");
     event_header.append(&events_count);
+    event_header.append(&open_calendar_btn);
     let event_tabs = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     let event_upcoming = gtk::ToggleButton::with_label("Upcoming");
     event_upcoming.add_css_class("filter-tab");
     event_upcoming.set_active(true);
-    let event_day = gtk::ToggleButton::with_label("Day");
+    let event_day = gtk::ToggleButton::with_label("Today");
     event_day.add_css_class("filter-tab");
     event_tabs.append(&event_upcoming);
     event_tabs.append(&event_day);
-    let event_local = label("LOCAL", "card-count");
+    let event_local = label("EVENTS · CONTENT", "card-count");
     event_local.set_hexpand(true);
     event_local.set_halign(gtk::Align::End);
     event_tabs.append(&event_local);
@@ -477,7 +491,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     events_list.set_selection_mode(gtk::SelectionMode::None);
     event_body.append(&scroll(&events_list));
     let event_add = gtk::Entry::builder()
-        .placeholder_text("Add an event — Enter to add")
+        .placeholder_text("Quick add event — Enter (use Calendar ↗ for Content Ideas)")
         .build();
     event_add.add_css_class("add-entry");
     event_body.append(&event_add);
@@ -556,17 +570,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     focus_today.set_halign(gtk::Align::Center);
     focus_body.append(&focus_today);
 
-    // Library card.
-    let (library_card, library_header, library_body) = card("Library");
-    let library_count = label("", "card-count");
-    library_count.set_hexpand(true);
-    library_count.set_halign(gtk::Align::End);
-    library_header.append(&library_count);
-    let library_list = gtk::ListBox::new();
-    library_list.set_selection_mode(gtk::SelectionMode::Single);
-    library_body.append(&scroll(&library_list));
-
-    // Grid.
+    // Grid: 3-column Today Command Center (Tasks | Daily Capture + Focus | Schedule & Content).
     let grid = gtk::Grid::builder()
         .column_homogeneous(true)
         .column_spacing(14)
@@ -580,8 +584,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
     grid.attach(&task_card, 0, 0, 1, 2);
     grid.attach(&note_card, 1, 0, 1, 1);
     grid.attach(&focus_card, 1, 1, 1, 1);
-    grid.attach(&event_card, 2, 0, 1, 1);
-    grid.attach(&library_card, 2, 1, 1, 1);
+    grid.attach(&event_card, 2, 0, 1, 2);
 
     // Status.
     let status = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -647,6 +650,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         note_prev,
         note_next,
         note_today,
+        note_open_studio,
         new_note,
         events_list,
         events_count,
@@ -654,6 +658,7 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         event_today: Cell::new(false),
         event_upcoming,
         event_day,
+        open_calendar_btn,
         focus_time,
         focus_hint,
         focus_title,
@@ -666,21 +671,19 @@ fn build_ui(application: &adw::Application, client: RpcClient) -> Rc<App> {
         focus_presets,
         focus_custom,
         focus_click,
-        library_list,
-        library_count,
         view_stack,
-        workspace_button: workspace.clone(),
-        coach_button: nav_buttons
-            .iter()
-            .find(|(name, _)| *name == "Coach")
-            .map(|(_, button)| button.clone())
-            .unwrap_or_else(|| workspace.clone()),
+        today_button,
+        notes_button,
+        calendar_button,
+        coach_button,
+        notes_ui: RefCell::new(None),
+        calendar_ui: RefCell::new(None),
         coach: RefCell::new(None),
         hold: RefCell::new(Some(hold)),
         window_visible: Cell::new(true),
         status_left,
     });
-    app.clone().wire(workspace, nav_buttons, close, tagline);
+    app.clone().wire(close, tagline);
     app
 }
 
@@ -706,6 +709,9 @@ impl App {
             source.remove();
         }
         self.save_daily();
+        if let Some(notes) = self.notes_ui.borrow().as_ref() {
+            notes.flush();
+        }
         self.window_visible.set(false);
         self.window.set_visible(false);
     }
@@ -726,7 +732,120 @@ impl App {
         self.window.present();
     }
 
+    fn set_nav_active(&self, active: &str) {
+        for (name, btn) in [
+            ("workspace", &self.today_button),
+            ("notes", &self.notes_button),
+            ("calendar", &self.calendar_button),
+            ("coach", &self.coach_button),
+        ] {
+            if name == active {
+                btn.add_css_class("nav-active");
+            } else {
+                btn.remove_css_class("nav-active");
+            }
+        }
+    }
+
+    fn ensure_notes(self: &Rc<Self>) -> Rc<notes_ui::NotesUi> {
+        if let Some(ui) = self.notes_ui.borrow().as_ref() {
+            return Rc::clone(ui);
+        }
+        let app_notify = Rc::clone(self);
+        let app_changed = Rc::clone(self);
+        let ui = notes_ui::build(
+            self.window.upcast_ref::<gtk::Window>(),
+            self.client.clone(),
+            Rc::new(move |msg| app_notify.notify(msg)),
+            Rc::new(move || {
+                app_changed.load_daily();
+                if let Some(cal) = app_changed.calendar_ui.borrow().as_ref() {
+                    cal.refresh();
+                }
+            }),
+        );
+        self.view_stack.add_named(ui.pane(), Some("notes"));
+        *self.notes_ui.borrow_mut() = Some(Rc::clone(&ui));
+        ui
+    }
+
+    fn ensure_calendar(self: &Rc<Self>) -> Rc<calendar_ui::CalendarUi> {
+        if let Some(ui) = self.calendar_ui.borrow().as_ref() {
+            return Rc::clone(ui);
+        }
+        let app_notify = Rc::clone(self);
+        let app_note = Rc::clone(self);
+        let app_changed = Rc::clone(self);
+        let ui = calendar_ui::build(
+            self.client.clone(),
+            Rc::new(move |msg| app_notify.notify(msg)),
+            Rc::new(move |note_id| app_note.open_note_in_studio(note_id)),
+            Rc::new(move || {
+                app_changed.refresh_events();
+                app_changed.refresh_tasks();
+            }),
+        );
+        self.view_stack.add_named(ui.pane(), Some("calendar"));
+        *self.calendar_ui.borrow_mut() = Some(Rc::clone(&ui));
+        ui
+    }
+
+    fn show_workspace(self: &Rc<Self>) {
+        if let Some(notes) = self.notes_ui.borrow().as_ref() {
+            notes.flush();
+        }
+        state::set_str("active_view", "workspace");
+        state::set("coach_open", json!(false));
+        self.view_stack.set_visible_child_name("workspace");
+        self.set_nav_active("workspace");
+        self.load_daily();
+        self.refresh_events();
+        self.refresh_tasks();
+    }
+
+    fn show_notes(self: &Rc<Self>) {
+        self.save_daily();
+        let ui = self.ensure_notes();
+        state::set_str("active_view", "notes");
+        state::set("coach_open", json!(false));
+        self.view_stack.set_visible_child_name("notes");
+        self.set_nav_active("notes");
+        ui.refresh();
+    }
+
+    fn open_note_in_studio(self: &Rc<Self>, id: &str) {
+        self.show_notes();
+        if let Some(ui) = self.notes_ui.borrow().as_ref() {
+            ui.open_note(id);
+        }
+    }
+
+    fn open_daily_in_studio(self: &Rc<Self>) {
+        self.save_daily();
+        let date = self.note_date.get().to_string();
+        self.show_notes();
+        if let Some(ui) = self.notes_ui.borrow().as_ref() {
+            ui.open_daily(&date);
+        }
+    }
+
+    fn show_calendar(self: &Rc<Self>) {
+        if let Some(notes) = self.notes_ui.borrow().as_ref() {
+            notes.flush();
+        }
+        let ui = self.ensure_calendar();
+        state::set_str("active_view", "calendar");
+        state::set("coach_open", json!(false));
+        self.view_stack.set_visible_child_name("calendar");
+        self.set_nav_active("calendar");
+        ui.refresh();
+    }
+
     fn show_coach(self: &Rc<Self>) {
+        if let Some(notes) = self.notes_ui.borrow().as_ref() {
+            notes.flush();
+        }
+        state::set_str("active_view", "coach");
         state::set("coach_open", json!(true));
         if self.coach.borrow().is_none() {
             let app = Rc::clone(self);
@@ -739,59 +858,49 @@ impl App {
             *self.coach.borrow_mut() = Some(ui);
         }
         self.view_stack.set_visible_child_name("coach");
-        self.coach_button.add_css_class("nav-active");
-        self.workspace_button.remove_css_class("nav-active");
+        self.set_nav_active("coach");
         if let Some(ui) = self.coach.borrow().as_ref() {
             ui.refresh();
         }
     }
 
-    fn show_workspace(&self) {
-        state::set("coach_open", json!(false));
-        self.view_stack.set_visible_child_name("workspace");
-        self.workspace_button.add_css_class("nav-active");
-        self.coach_button.remove_css_class("nav-active");
-    }
-
     /// Back out of the current surface, then hide the workspace.
     fn go_back(self: &Rc<Self>) {
-        if self.task_stack.visible_child_name().as_deref() == Some("detail") {
+        let visible = self.view_stack.visible_child_name();
+        if visible.as_deref() == Some("workspace")
+            && self.task_stack.visible_child_name().as_deref() == Some("detail")
+        {
             self.close_task_detail();
-        } else if self.view_stack.visible_child_name().as_deref() == Some("coach") {
+        } else if matches!(
+            visible.as_deref(),
+            Some("coach") | Some("notes") | Some("calendar")
+        ) {
             self.show_workspace();
         } else {
             self.hide_window();
         }
     }
 
-    fn wire(
-        self: &Rc<Self>,
-        workspace: gtk::Button,
-        nav_buttons: Vec<(&'static str, gtk::Button)>,
-        close: gtk::Button,
-        tagline: gtk::Label,
-    ) {
+    fn wire(self: &Rc<Self>, close: gtk::Button, tagline: gtk::Label) {
         let app = Rc::clone(self);
         close.connect_clicked(move |_| app.hide_window());
-        let app = Rc::clone(self);
-        workspace.connect_clicked(move |_| app.show_workspace());
-
-        for (name, button) in nav_buttons {
+        {
             let app = Rc::clone(self);
-            if name == "Coach" {
-                button.connect_clicked(move |_| app.show_coach());
-                continue;
-            }
-            button.connect_clicked(move |_| {
-                let message = match name {
-                    "Insights" => "Insights stay in the Omarchy app for now.",
-                    "Connections" => {
-                        "Mail and calendar sync stay in Omarchy; this app is local-first."
-                    }
-                    _ => "Frost needs a compositor capture and stays Omarchy-only.",
-                };
-                app.notify(message);
-            });
+            self.today_button
+                .connect_clicked(move |_| app.show_workspace());
+        }
+        {
+            let app = Rc::clone(self);
+            self.notes_button.connect_clicked(move |_| app.show_notes());
+        }
+        {
+            let app = Rc::clone(self);
+            self.calendar_button
+                .connect_clicked(move |_| app.show_calendar());
+        }
+        {
+            let app = Rc::clone(self);
+            self.coach_button.connect_clicked(move |_| app.show_coach());
         }
 
         {
@@ -862,6 +971,9 @@ impl App {
             self.note_today
                 .connect_clicked(move |_| app.go_note_today());
             let app = Rc::clone(self);
+            self.note_open_studio
+                .connect_clicked(move |_| app.open_daily_in_studio());
+            let app = Rc::clone(self);
             self.new_note.connect_clicked(move |_| app.new_note());
             let app = Rc::clone(self);
             self.note_buffer
@@ -915,16 +1027,9 @@ impl App {
             let app = Rc::clone(self);
             self.event_add
                 .connect_activate(move |entry| app.add_event(entry));
-        }
-
-        {
             let app = Rc::clone(self);
-            self.library_list.connect_row_activated(move |_, row| {
-                let id = row.widget_name().to_string();
-                if !id.is_empty() {
-                    app.open_library_note(&id);
-                }
-            });
+            self.open_calendar_btn
+                .connect_clicked(move |_| app.show_calendar());
         }
 
         {
@@ -961,9 +1066,26 @@ impl App {
         glib::timeout_add_local(Duration::from_millis(200), move || {
             while let Ok(method) = receiver.try_recv() {
                 match method.as_str() {
-                    "tasks.changed" => app.refresh_tasks(),
-                    "notes.changed" => app.refresh_library(),
-                    "events.changed" => app.refresh_events(),
+                    "tasks.changed" => {
+                        app.refresh_tasks();
+                        if let Some(cal) = app.calendar_ui.borrow().as_ref() {
+                            cal.refresh();
+                        }
+                    }
+                    "notes.changed" => {
+                        if let Some(notes) = app.notes_ui.borrow().as_ref() {
+                            notes.refresh();
+                        }
+                        if let Some(cal) = app.calendar_ui.borrow().as_ref() {
+                            cal.refresh();
+                        }
+                    }
+                    "events.changed" => {
+                        app.refresh_events();
+                        if let Some(cal) = app.calendar_ui.borrow().as_ref() {
+                            cal.refresh();
+                        }
+                    }
                     "focus.changed" => app.refresh_focus(),
                     _ => {}
                 }
@@ -977,7 +1099,6 @@ impl App {
         self.load_daily();
         self.refresh_events();
         self.refresh_focus();
-        self.refresh_library();
     }
 
     fn restore(self: &Rc<Self>) {
@@ -1002,8 +1123,12 @@ impl App {
                 self.open_task(&id);
             }
         }
-        if state::get("coach_open").as_bool().unwrap_or(false) {
-            self.show_coach();
+        match state::get_string("active_view").as_deref() {
+            Some("notes") => self.show_notes(),
+            Some("calendar") => self.show_calendar(),
+            Some("coach") => self.show_coach(),
+            _ if state::get("coach_open").as_bool().unwrap_or(false) => self.show_coach(),
+            _ => {}
         }
     }
 
@@ -1578,31 +1703,66 @@ impl App {
                     .as_i64()
                     .and_then(|ms| Local.timestamp_millis_opt(ms).single());
                 let row = gtk::ListBoxRow::new();
+                row.add_css_class("task-row");
                 row.set_activatable(false);
                 row.set_selectable(false);
+                let is_content = event["kind"].as_str() == Some("content");
+                let outer = gtk::Box::new(gtk::Orientation::Horizontal, 9);
+                outer.set_margin_top(6);
+                outer.set_margin_bottom(6);
+                outer.set_margin_start(8);
+                outer.set_margin_end(8);
+                let dot = label(
+                    "●",
+                    if is_content {
+                        "dot-content"
+                    } else {
+                        "dot-event"
+                    },
+                );
+                dot.set_valign(gtk::Align::Center);
                 let line = gtk::Box::new(gtk::Orientation::Vertical, 1);
-                line.set_margin_top(5);
-                line.set_margin_bottom(5);
-                line.set_margin_start(8);
-                line.set_margin_end(8);
+                line.set_hexpand(true);
                 let event_title = label(event["title"].as_str().unwrap_or("Event"), "task-title");
                 event_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 event_title.set_width_chars(1);
                 event_title.set_hexpand(true);
                 line.append(&event_title);
-                let meta = moment
-                    .map(|moment| {
-                        if event["all_day"].as_bool().unwrap_or(false) {
-                            moment.format("%a %d %b · all day").to_string()
-                        } else if earlier {
-                            moment.format("%a %d %b · %H:%M").to_string()
-                        } else {
-                            moment.format("%H:%M").to_string()
+                let mut meta_parts = Vec::new();
+                if is_content {
+                    if let Some(ch) = event["channel"].as_str().filter(|s| !s.is_empty()) {
+                        meta_parts.push(ch.to_string());
+                    }
+                    if let Some(st) = event["status"].as_str().filter(|s| !s.is_empty()) {
+                        meta_parts.push(st.to_uppercase());
+                    }
+                }
+                if let Some(m) = moment {
+                    let t = if event["all_day"].as_bool().unwrap_or(false) {
+                        m.format("%a %d %b · all day").to_string()
+                    } else if earlier {
+                        m.format("%a %d %b · %H:%M").to_string()
+                    } else {
+                        m.format("%H:%M").to_string()
+                    };
+                    meta_parts.push(t);
+                }
+                line.append(&label(&meta_parts.join(" · "), "task-meta"));
+                outer.append(&dot);
+                outer.append(&line);
+                if let Some(m) = moment {
+                    let click = gtk::GestureClick::new();
+                    let app = Rc::clone(self);
+                    let target_date = m.date_naive();
+                    click.connect_released(move |_, _, _, _| {
+                        app.show_calendar();
+                        if let Some(cal) = app.calendar_ui.borrow().as_ref() {
+                            cal.select_date(target_date);
                         }
-                    })
-                    .unwrap_or_default();
-                line.append(&label(&meta, "task-meta"));
-                row.set_child(Some(&line));
+                    });
+                    outer.add_controller(click);
+                }
+                row.set_child(Some(&outer));
                 self.events_list.append(&row);
             }
         }
@@ -1752,265 +1912,13 @@ impl App {
         self.update_focus_chrome();
     }
 
-    // ---------- Library ----------
-
-    fn refresh_library(self: &Rc<Self>) {
-        let result = match self.client.call("notes.list", json!({})) {
-            Ok(result) => result,
-            Err(error) => {
-                self.notify(&error);
-                return;
-            }
-        };
-        while let Some(child) = self.library_list.first_child() {
-            self.library_list.remove(&child);
-        }
-        let mut notes: Vec<Value> = result["library"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|note| !note["archived"].as_bool().unwrap_or(false))
-            .collect();
-        notes.sort_by(|left, right| {
-            let pinned = right["pinned"]
-                .as_bool()
-                .unwrap_or(false)
-                .cmp(&left["pinned"].as_bool().unwrap_or(false));
-            if pinned != std::cmp::Ordering::Equal {
-                return pinned;
-            }
-            right["updatedAt"]
-                .as_i64()
-                .unwrap_or(0)
-                .cmp(&left["updatedAt"].as_i64().unwrap_or(0))
-        });
-        for note in &notes {
-            let row = gtk::ListBoxRow::new();
-            row.set_activatable(true);
-            row.set_widget_name(note["id"].as_str().unwrap_or(""));
-            let line = gtk::Box::new(gtk::Orientation::Vertical, 1);
-            line.set_margin_top(6);
-            line.set_margin_bottom(6);
-            line.set_margin_start(8);
-            line.set_margin_end(8);
-            let note_title = label(
-                note["title"].as_str().unwrap_or("Untitled"),
-                "library-title",
-            );
-            note_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            note_title.set_width_chars(1);
-            note_title.set_hexpand(true);
-            line.append(&note_title);
-            let moment = note["updatedAt"]
-                .as_i64()
-                .and_then(|ms| Local.timestamp_millis_opt(ms).single())
-                .map(|moment| moment.format("%d %b").to_string())
-                .unwrap_or_default();
-            let bits = if note["pinned"].as_bool().unwrap_or(false) {
-                format!("pinned · {moment}")
-            } else {
-                moment
-            };
-            let meta = label(&bits, "library-meta");
-            meta.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            meta.set_width_chars(1);
-            line.append(&meta);
-            row.set_child(Some(&line));
-            self.library_list.append(&row);
-        }
-        self.library_count
-            .set_label(&format!("{} notes", notes.len()));
-    }
+    // ---------- Notes Studio shortcut ----------
 
     fn new_note(self: &Rc<Self>) {
-        match self
-            .client
-            .call("notes.save", json!({"title": "Untitled note", "body": ""}))
-        {
-            Ok(result) => {
-                self.refresh_library();
-                if let Some(id) = result["note"]["id"].as_str() {
-                    self.open_library_note(id);
-                }
-            }
-            Err(error) => self.notify(&error),
+        self.show_notes();
+        if let Some(ui) = self.notes_ui.borrow().as_ref() {
+            ui.create_new_note();
         }
-    }
-
-    fn open_library_note(self: &Rc<Self>, id: &str) {
-        let result = match self.client.call("notes.list", json!({})) {
-            Ok(result) => result,
-            Err(error) => {
-                self.notify(&error);
-                return;
-            }
-        };
-        let note = result["library"]
-            .as_array()
-            .and_then(|notes| {
-                notes
-                    .iter()
-                    .find(|note| note["id"].as_str() == Some(id))
-                    .cloned()
-            })
-            .unwrap_or(Value::Null);
-        if note.is_null() {
-            return;
-        }
-        let window = gtk::Window::builder()
-            .title(note["title"].as_str().unwrap_or("Note"))
-            .default_width(640)
-            .default_height(540)
-            .transient_for(&self.window)
-            .modal(true)
-            .decorated(false)
-            .build();
-        window.add_css_class("dialog");
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        column.add_css_class("dialog");
-        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        head.set_margin_top(12);
-        head.set_margin_bottom(4);
-        head.set_margin_start(18);
-        head.set_margin_end(14);
-        let head_title = label("Note", "card-title");
-        head_title.set_hexpand(true);
-        head.append(&head_title);
-        let head_close = gtk::Button::with_label("×");
-        head_close.add_css_class("window-close");
-        head.append(&head_close);
-        column.append(&head);
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        body.set_margin_top(18);
-        body.set_margin_bottom(18);
-        body.set_margin_start(18);
-        body.set_margin_end(18);
-        let title = gtk::Entry::builder()
-            .text(note["title"].as_str().unwrap_or(""))
-            .placeholder_text("Note title")
-            .build();
-        title.add_css_class("add-entry");
-        body.append(&title);
-        let buffer = gtk::TextBuffer::new(None);
-        buffer.set_text(note["body"].as_str().unwrap_or(""));
-        let view = gtk::TextView::builder()
-            .buffer(&buffer)
-            .wrap_mode(gtk::WrapMode::Word)
-            .build();
-        view.add_css_class("editor");
-        body.append(&scroll(&view));
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        actions.set_halign(gtk::Align::End);
-        let close = gtk::Button::with_label("Close");
-        close.add_css_class("tab");
-        let save = gtk::Button::with_label("Done");
-        save.add_css_class("tab");
-        actions.append(&close);
-        actions.append(&save);
-        body.append(&actions);
-        column.append(&body);
-        let handle = gtk::WindowHandle::new();
-        handle.set_child(Some(&column));
-        window.set_child(Some(&handle));
-
-        let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        let client = self.client.clone();
-        let note_id = id.to_string();
-        let title_for_save = title.clone();
-        let buffer_for_save = buffer.clone();
-        let flush: Rc<dyn Fn()> = {
-            let timer = Rc::clone(&timer);
-            let client = client.clone();
-            let note_id = note_id.clone();
-            let title = title_for_save.clone();
-            let buffer = buffer_for_save.clone();
-            Rc::new(move || {
-                if let Some(source) = timer.borrow_mut().take() {
-                    source.remove();
-                }
-                let title_text = title.text().trim().to_string();
-                if title_text.is_empty() {
-                    return;
-                }
-                let text = buffer
-                    .text(&buffer.start_iter(), &buffer.end_iter(), true)
-                    .to_string();
-                let _ = client.call(
-                    "notes.save",
-                    json!({"id": note_id, "title": title_text, "body": text}),
-                );
-            })
-        };
-        let schedule: Rc<dyn Fn()> = {
-            let timer = Rc::clone(&timer);
-            let flush = Rc::clone(&flush);
-            Rc::new(move || {
-                if let Some(source) = timer.borrow_mut().take() {
-                    source.remove();
-                }
-                let flush = Rc::clone(&flush);
-                let timer_handle = Rc::clone(&timer);
-                let source = glib::timeout_add_local_once(Duration::from_millis(700), move || {
-                    flush();
-                    *timer_handle.borrow_mut() = None;
-                });
-                *timer.borrow_mut() = Some(source);
-            })
-        };
-        title.connect_changed({
-            let schedule = Rc::clone(&schedule);
-            move |_| schedule()
-        });
-        buffer.connect_changed({
-            let schedule = Rc::clone(&schedule);
-            move |_| schedule()
-        });
-
-        {
-            let app = Rc::clone(self);
-            let window = window.clone();
-            let flush = Rc::clone(&flush);
-            close.connect_clicked(move |_| {
-                flush();
-                app.refresh_library();
-                window.close();
-            });
-        }
-        {
-            let app = Rc::clone(self);
-            let window = window.clone();
-            let flush = Rc::clone(&flush);
-            head_close.connect_clicked(move |_| {
-                flush();
-                app.refresh_library();
-                window.close();
-            });
-        }
-        {
-            let app = Rc::clone(self);
-            let window = window.clone();
-            let flush = Rc::clone(&flush);
-            save.connect_clicked(move |_| {
-                flush();
-                app.refresh_library();
-                window.close();
-            });
-        }
-        {
-            let window_for_close = window.clone();
-            let flush = Rc::clone(&flush);
-            let app = Rc::clone(self);
-            shortcuts::bind_back(
-                &window,
-                Rc::new(move || {
-                    flush();
-                    app.refresh_library();
-                    window_for_close.close();
-                }),
-            );
-        }
-        window.present();
     }
 }
 

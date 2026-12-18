@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Major standalone UX/UI upgrade (`v0.6.0`) — evolved the shell into a 4-space native studio (**Today · Notes · Calendar · Coach**):
+  - **Notes Studio:** Replaced the cramped bottom-right Library card and modal note dialog with a dedicated 2-pane Obsidian-style studio featuring instant search, tag pills, Daily notes filter, snippet + image thumbnail cards, Reading / Split / Edit Markdown modes (`Ctrl+E`), live editor syntax styling, formatting toolbar, clickable `- [ ]` checklists, and `Ctrl+V` pasted images stored under `~/.local/share/saturn/assets/`.
+  - **Calendar & Content Pipeline:** Upgraded Events into a full Month + Agenda calendar with toggleable **Content Ideas**, **Events**, and **Due Tasks** layers, inline Day Inspector, task scheduling onto dates, and structured Content Idea fields (`kind: "content"`, `channel`, `status`, `notes`, `noteId`) exposed over JSON-RPC (`events.add`, `events.set`, `events.archive`, `notes.archive`, `notes.restore`) for AI agents to inspect and run content pipelines.
+  - **Visual & Today refresh:** Proportional prose typography (`Inter`/`Cantarell`) for notes and UI, `Fira Code` reserved for code and metadata, deeper warm charcoal surface elevation, removed unused Omarchy nav tabs, and expanded the Today right column into a full-height Schedule & Content feed.
+
 - Ported Coach's evidence-linked memory-synthesis pass and ephemeral FTS5 context retrieval into `saturn-core`: reviews and follow-up questions now synthesize and refresh grounded memories from tasks, notes, daily notes, user statements and source focuses, cache unchanged batches by fingerprint, retire stale memories when cited records change, and expose `coach.memory` and `coach.memories` over JSON-RPC.
 
 - The Saturn agent skill now covers the standalone app too: detect the `saturn-core` daemon with `saturn-core status`, call its JSON-RPC API with `saturn-core call`, and never mix plugin and standalone writers. Install it with `scripts/install-opencode-skill.sh`.

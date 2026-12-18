@@ -248,6 +248,26 @@ impl Rpc {
                 })?;
                 Ok((json!({"ok": true}), vec!["notes.changed"]))
             }
+            "notes.archive" => {
+                let id = required_string(object, "id")?;
+                let note = self.store.mutate(|workspace| {
+                    workspace
+                        .archive_note(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such note"))
+                })?;
+                Ok((json!({"note": note}), vec!["notes.changed"]))
+            }
+            "notes.restore" => {
+                let id = required_string(object, "id")?;
+                let note = self.store.mutate(|workspace| {
+                    workspace
+                        .restore_note(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such note"))
+                })?;
+                Ok((json!({"note": note}), vec!["notes.changed"]))
+            }
             "events.list" => {
                 let workspace = self.store.read()?;
                 Ok((json!({"events": workspace.upcoming_events()}), Vec::new()))
@@ -262,10 +282,86 @@ impl Rpc {
                     .get("end")
                     .and_then(Value::as_i64)
                     .unwrap_or(start + 3_600_000);
+                let all_day = object
+                    .get("allDay")
+                    .or_else(|| object.get("all_day"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let kind = optional_non_empty(object, "kind");
+                let channel = optional_non_empty(object, "channel");
+                let status = optional_non_empty(object, "status");
+                let notes = optional_non_empty(object, "notes");
+                let note_id = optional_non_empty(object, "noteId");
+                let task_id = optional_non_empty(object, "taskId");
                 let event = self.store.mutate(|workspace| {
-                    let event = crate::model::Event::local(&title, start, end);
+                    let mut event = crate::model::Event::local(&title, start, end);
+                    event.all_day = all_day;
+                    event.kind = kind;
+                    event.channel = channel;
+                    event.status = status;
+                    event.notes = notes;
+                    event.note_id = note_id;
+                    event.task_id = task_id;
                     workspace.events.insert(0, event);
                     Ok(workspace.events[0].clone())
+                })?;
+                Ok((json!({"event": event}), vec!["events.changed"]))
+            }
+            "events.set" => {
+                let id = required_string(object, "id")?;
+                let event = self.store.mutate(|workspace| {
+                    let event = workspace
+                        .event_mut(&id)
+                        .ok_or_else(|| CoreError::app("No such event"))?;
+                    if let Some(title) = object.get("title").and_then(Value::as_str) {
+                        if title.trim().is_empty() {
+                            return Err(CoreError::invalid("An event needs a title"));
+                        }
+                        event.title = title.trim().to_string();
+                    }
+                    if let Some(start) = object.get("start").and_then(Value::as_i64) {
+                        event.start = start;
+                    }
+                    if let Some(end) = object.get("end").and_then(Value::as_i64) {
+                        event.end = end;
+                    }
+                    if let Some(all_day) = object
+                        .get("allDay")
+                        .or_else(|| object.get("all_day"))
+                        .and_then(Value::as_bool)
+                    {
+                        event.all_day = all_day;
+                    }
+                    if object.contains_key("kind") {
+                        event.kind = optional_non_empty(object, "kind");
+                    }
+                    if object.contains_key("channel") {
+                        event.channel = optional_non_empty(object, "channel");
+                    }
+                    if object.contains_key("status") {
+                        event.status = optional_non_empty(object, "status");
+                    }
+                    if object.contains_key("notes") {
+                        event.notes = optional_non_empty(object, "notes");
+                    }
+                    if object.contains_key("noteId") {
+                        event.note_id = optional_non_empty(object, "noteId");
+                    }
+                    if object.contains_key("taskId") {
+                        event.task_id = optional_non_empty(object, "taskId");
+                    }
+                    event.updated_at = now_ms();
+                    Ok(event.clone())
+                })?;
+                Ok((json!({"event": event}), vec!["events.changed"]))
+            }
+            "events.archive" => {
+                let id = required_string(object, "id")?;
+                let event = self.store.mutate(|workspace| {
+                    workspace
+                        .archive_event(&id)
+                        .cloned()
+                        .ok_or_else(|| CoreError::app("No such event"))
                 })?;
                 Ok((json!({"event": event}), vec!["events.changed"]))
             }
@@ -427,6 +523,15 @@ fn required_string(object: &Map<String, Value>, key: &str) -> Result<String, Cor
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| CoreError::invalid(format!("Missing {key}")))
+}
+
+fn optional_non_empty(object: &Map<String, Value>, key: &str) -> Option<String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn optional_due(object: &Map<String, Value>) -> Result<Option<String>, CoreError> {
@@ -637,6 +742,52 @@ mod tests {
         assert_eq!(response["result"]["event"]["source"], "local");
         let response = call(&rpc, "events.list", json!({}));
         assert_eq!(response["result"]["events"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn content_ideas_can_be_added_updated_and_archived() {
+        let rpc = rpc("content-events");
+        let added = call(
+            &rpc,
+            "events.add",
+            json!({
+                "title": "Behind the scenes of Saturn GTK",
+                "start": 1_800_000_000_000i64,
+                "allDay": true,
+                "kind": "content",
+                "channel": "YouTube",
+                "status": "idea",
+                "notes": "Hook: why we ditched Electron"
+            }),
+        );
+        let id = added["result"]["event"]["id"].as_str().unwrap().to_string();
+        assert_eq!(added["result"]["event"]["kind"], "content");
+        assert_eq!(added["result"]["event"]["channel"], "YouTube");
+        assert_eq!(added["result"]["event"]["status"], "idea");
+        assert_eq!(added["result"]["event"]["all_day"], true);
+
+        let updated = call(
+            &rpc,
+            "events.set",
+            json!({"id": id, "status": "scripted", "noteId": "note123"}),
+        );
+        assert_eq!(updated["result"]["event"]["status"], "scripted");
+        assert_eq!(updated["result"]["event"]["noteId"], "note123");
+
+        call(&rpc, "events.archive", json!({"id": id}));
+        let listed = call(&rpc, "events.list", json!({}));
+        assert!(listed["result"]["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn notes_can_be_archived_and_restored() {
+        let rpc = rpc("notes-archive");
+        let saved = call(&rpc, "notes.save", json!({"title": "Temp", "body": "Hi"}));
+        let id = saved["result"]["note"]["id"].as_str().unwrap().to_string();
+        let archived = call(&rpc, "notes.archive", json!({"id": id}));
+        assert_eq!(archived["result"]["note"]["archived"], true);
+        let restored = call(&rpc, "notes.restore", json!({"id": id}));
+        assert_eq!(restored["result"]["note"]["archived"], false);
     }
 
     #[test]

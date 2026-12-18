@@ -2,6 +2,7 @@
 
 use crate::model::{SCHEMA_VERSION, Workspace};
 use fs2::FileExt;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -53,6 +54,54 @@ pub fn data_home() -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     data_home().join("saturn")
+}
+
+pub fn assets_dir() -> PathBuf {
+    data_dir().join("assets")
+}
+
+/// Content-addressed image/attachment storage under `<data_dir>/assets/`.
+/// Returns a portable relative path like `assets/<hash>.png`.
+pub fn save_asset_to(base_dir: &Path, ext: &str, bytes: &[u8]) -> Result<String, CoreError> {
+    if bytes.is_empty() || bytes.len() > 25_000_000 {
+        return Err(CoreError::invalid("Asset must be between 1 byte and 25 MB"));
+    }
+    let clean_ext: String = ext
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .take(8)
+        .collect();
+    let clean_ext = if clean_ext.is_empty() {
+        "png".to_string()
+    } else {
+        clean_ext
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .take(12)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let dir = base_dir.join("assets");
+    ensure_private_dir(&dir)?;
+    let filename = format!("{hex}.{clean_ext}");
+    let target = dir.join(&filename);
+    if !target.exists() {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&target)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    Ok(format!("assets/{filename}"))
 }
 
 pub fn runtime_dir() -> PathBuf {

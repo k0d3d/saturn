@@ -10,7 +10,10 @@ pub mod store;
 
 pub use model::{Focus, Note, Task, Workspace, parse_due};
 pub use rpc::{Outcome, Rpc};
-pub use store::{CoreError, Store, data_dir, ensure_private_dir, runtime_dir, socket_path};
+pub use store::{
+    CoreError, Store, assets_dir, data_dir, ensure_private_dir, runtime_dir, save_asset_to,
+    socket_path,
+};
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;

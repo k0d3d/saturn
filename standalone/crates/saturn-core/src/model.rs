@@ -137,6 +137,18 @@ pub struct Event {
     pub source: Option<String>,
     #[serde(default, rename = "externalId")]
     pub external_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, rename = "noteId", skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<String>,
+    #[serde(default, rename = "taskId", skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     #[serde(default)]
     pub archived: bool,
     #[serde(default, rename = "createdAt")]
@@ -158,6 +170,12 @@ impl Event {
             all_day: false,
             source: Some("local".to_string()),
             external_id: None,
+            kind: None,
+            channel: None,
+            status: None,
+            notes: None,
+            note_id: None,
+            task_id: None,
             archived: false,
             created_at: stamp,
             updated_at: stamp,
@@ -313,6 +331,38 @@ impl Workspace {
 
     pub fn note_mut(&mut self, id: &str) -> Option<&mut Note> {
         self.notes_v2.iter_mut().find(|note| note.id == id)
+    }
+
+    pub fn event(&self, id: &str) -> Option<&Event> {
+        self.events.iter().find(|event| event.id == id)
+    }
+
+    pub fn event_mut(&mut self, id: &str) -> Option<&mut Event> {
+        self.events.iter_mut().find(|event| event.id == id)
+    }
+
+    pub fn archive_note(&mut self, id: &str) -> Option<&Note> {
+        let stamp = now_ms();
+        let note = self.note_mut(id)?;
+        note.archived = true;
+        note.updated_at = stamp;
+        Some(note)
+    }
+
+    pub fn restore_note(&mut self, id: &str) -> Option<&Note> {
+        let stamp = now_ms();
+        let note = self.note_mut(id)?;
+        note.archived = false;
+        note.updated_at = stamp;
+        Some(note)
+    }
+
+    pub fn archive_event(&mut self, id: &str) -> Option<&Event> {
+        let stamp = now_ms();
+        let event = self.event_mut(id)?;
+        event.archived = true;
+        event.updated_at = stamp;
+        Some(event)
     }
 
     pub fn add_task(&mut self, title: &str, due: Option<String>) -> &Task {
