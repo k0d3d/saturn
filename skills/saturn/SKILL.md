@@ -223,6 +223,7 @@ non-zero exit code. Use real ids from a list call; never guess them.
 | `coach.ask` | `{id, question, guidance?}` | starts a grounded answer |
 | `coach.kept` | — | kept guidance grouped by source |
 | `coach.play`, `coach.setModel`, `coach.status` | — / `{model}` / — | stream resolution, model config, status |
+| `coach.memory`, `coach.memories` | — | refresh or list active evidence-backed memories |
 
 Differences from the plugin: there is no `saturn data`, graph, vault sync,
 mail, calendar or EPUB support, and no search endpoint — read `workspace.get`
