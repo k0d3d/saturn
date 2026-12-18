@@ -237,12 +237,13 @@ instead of silently overwritten. Credentials stay separately under
 
 ## AI agent access
 
-An OpenCode skill lets an agent read and update Saturn's tasks and notes without touching `workspace.json` directly. Install it with `bash ~/.config/omarchy/plugins/k0d3d.saturn/scripts/install-opencode-skill.sh`; it links `skills/saturn/` into `~/.config/opencode/skills/saturn/`.
+An OpenCode skill lets an agent read and update Saturn's tasks and notes without touching `workspace.json` directly. Install it with `bash scripts/install-opencode-skill.sh` from this repository (or the copy in the plugin); it links `skills/saturn/` into `~/.config/opencode/skills/saturn/`.
 
 - With the desktop shell running, use `saturn data <command>` (live, atomic, visible immediately).
 - Without the shell, use `python3 ~/.config/omarchy/plugins/k0d3d.saturn/scripts/workspace_api.py <command>` (locked, validated, backed up; refuses to write while the shell is live).
+- With the standalone app running, use `saturn-core status` to check, then `saturn-core call <method> '{...}'`. Never mix this with either plugin interface: they do not share a write lock.
 
-Both print JSON. See `skills/saturn/SKILL.md` for the command reference, data shapes and safety rules. The shell records agent command names in `workspace.sync.audit` — never note bodies or credentials.
+All print JSON. See `skills/saturn/SKILL.md` for the command reference, standalone RPC methods, data shapes and safety rules. The shell records agent command names in `workspace.sync.audit` — never note bodies or credentials.
 
 ## Markdown vault
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Saturn agent skill now covers the standalone app too: detect the `saturn-core` daemon with `saturn-core status`, call its JSON-RPC API with `saturn-core call`, and never mix plugin and standalone writers. Install it with `scripts/install-opencode-skill.sh`.
+
 - Added back-navigation shortcuts: the mouse back button, Escape, Delete, Backspace, Alt+Backspace and Alt+Left step out of a task, the Coach pane or a dialog before hiding the workspace. Plain Delete and Backspace leave text editing alone.
 
 - Coach is now a pane inside the standalone app's main window instead of a separate floating window. The Workspace/Coach tabs share the header and window, Escape returns to the workspace, and the selected source is highlighted in the shelf.

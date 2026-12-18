@@ -5,8 +5,9 @@ description: >
   due dates, completion, archive, the tagged note library, daily notes and the
   SQLite knowledge graph. Use when the user asks about their Saturn tasks or
   notes, wants a task or note created/updated, wants to search notes, inspect
-  workspace data, or explore/add connections between items. Saturn is a
-  second brain stored in ~/.local/share/saturn/.
+  workspace data, or explore/add connections between items. Also covers the
+  standalone `saturn-core` app's JSON-RPC API when that daemon is running.
+  Saturn is a second brain stored in ~/.local/share/saturn/.
 ---
 
 # Saturn workspace
@@ -23,6 +24,10 @@ the running shell stays in sync.
 - **Shell not running:** `python3 ~/.config/omarchy/plugins/k0d3d.saturn/scripts/workspace_api.py …`
   — takes an exclusive lock, validates the schema, writes atomically and keeps a
   backup. It refuses to write while the shell is live; use `saturn data` instead.
+- **Standalone app running:** `saturn-core call …` (see below). It owns its own
+  lock. Never use a plugin interface or the offline script while this daemon is
+  running: they do not share the lock and can lose writes. Check with
+  `saturn-core status` first; if it succeeds, use only the standalone API.
 
 Both interfaces print a single JSON object/array on stdout. There are no
 credentials in workspace data; connection tokens live separately under
@@ -174,6 +179,58 @@ that points at a task or note. Never remove an agent edge unless the user asks;
 use `forget` only for an intentional deletion, since it removes the node and all
 its edges.
 
+## Standalone app (`saturn-core`)
+
+The native GTK app has no shell integration. Its Rust daemon owns the same
+`workspace.json` and `coach.sqlite`, and exposes one JSON-RPC call per process:
+
+```sh
+saturn-core status                              # ping; succeeds only when the daemon runs
+saturn-core socket                              # print the private socket path
+saturn-core call ping
+saturn-core call tasks.open                     # params default to {}
+saturn-core call tasks.get '{"id":"..."}'
+saturn-core call tasks.set '{"id":"...","title":"...","tags":["ui"]}'
+saturn-core call notes.save '{"title":"...","body":"...","tags":[]}'
+saturn-core call notes.daily '{"date":"2026-12-18","body":"..."}'
+saturn-core call coach.detail '{"id":"..."}'
+```
+
+Each call prints one pretty-printed JSON result; errors go to stderr with a
+non-zero exit code. Use real ids from a list call; never guess them.
+
+| Method | Params | Result |
+|---|---|---|
+| `ping` | — | `{pong, version, schema}` |
+| `workspace.get` | — | whole workspace document |
+| `tasks.list`, `tasks.open` | — | `{tasks}` (all / open only) |
+| `tasks.get` | `{id}` | `{task}` |
+| `tasks.add` | `{title, due?}` | `{task}` |
+| `tasks.set` | `{id, title?, body?, tags?, due?}` | `{task}`; `due: ""` clears; tags are a JSON array |
+| `tasks.toggle`, `tasks.archive`, `tasks.restore` | `{id}` | `{task}` |
+| `notes.list` | — | `{daily, library}` |
+| `notes.save` | `{title, body, id?, date?, tags?, pinned?}` | `{note}` |
+| `notes.daily` | `{date, body}` | empty body removes the day |
+| `events.list` | — | `{events}` |
+| `events.add` | `{title, start?, end?}` | `{event}`; timestamps are epoch milliseconds |
+| `focus.get`, `focus.start`, `focus.stop`, `focus.update` | see README | `{focus}` |
+| `settings.get`, `settings.set` | `{patch}` | `{settings}` (recursive merge) |
+| `coach.list` | — | `{sources, status, model}` |
+| `coach.detail`, `coach.progress` | `{id}` | source/advice or progress |
+| `coach.add` | `{kind, value, focus?}` | starts import + review; do not call unasked |
+| `coach.resume`, `coach.pause` | `{id?}` | controls a review |
+| `coach.feedback` | `{id, action}` | `keep`, `dismiss`, `restore` |
+| `coach.ask` | `{id, question, guidance?}` | starts a grounded answer |
+| `coach.kept` | — | kept guidance grouped by source |
+| `coach.play`, `coach.setModel`, `coach.status` | — / `{model}` / — | stream resolution, model config, status |
+
+Differences from the plugin: there is no `saturn data`, graph, vault sync,
+mail, calendar or EPUB support, and no search endpoint — read `workspace.get`
+or `notes.list` and filter locally. Coach playback, highlighting and the mouse
+shortcuts live in the GTK view, not in the API. Tag values are a JSON array,
+not the plugin's comma-separated string. Full API docs are in
+`standalone/README.md` in the repository.
+
 ## Safety rules
 
 1. Read `get` or `tasks list` first and use real ids; never invent an id.
@@ -184,7 +241,8 @@ its edges.
 4. Keep titles ≤ 500 chars, note bodies ≤ 20,000 chars, at most 12 tags.
 5. Never put secrets, tokens or command output from unrelated files into tasks
    or notes, and never paste credentials into `workspace.json`.
-6. After a write, verify with `saturn data get` or the relevant list command.
+6. After a write, verify with `saturn data get`, the relevant list command or
+   `saturn-core call workspace.get` — whichever interface you used.
 7. The Markdown mirror is at `~/Documents/saturn/` (override with `SATURN_VAULT`).
    Tasks are `tasks/*.md`, library notes `notes/*.md`, daily notes `daily/*.md`.
    Each file has a JSON front matter block with `id`, `title`, `updatedAt` and
