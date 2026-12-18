@@ -171,8 +171,9 @@ task, note day and Coach source/tabs from its own `standalone-ui.json`. A
 development packages.
 
 Coach is ported into the core: SQLite `coach.sqlite` with the plugin schema,
-YouTube caption import via `yt-dlp`, PDF/TXT/Markdown books, resumable section
-review through `opencode`, guidance with Keep/Dismiss, a grounded conversation,
+YouTube caption import via `yt-dlp`, PDF/TXT/Markdown books, evidence-linked
+memory synthesis with ephemeral FTS5 retrieval, resumable section review
+through `opencode`, guidance with Keep/Dismiss, a grounded conversation,
 and a Kept shelf. The GTK Coach pane shares the workspace window. Watch moment
 uses `GtkVideo` to play the cited range, extracting a temporary clip with
 `yt-dlp` and FFmpeg if the stream cannot seek. Browser playback is manual. The app also
@@ -181,9 +182,8 @@ subscription that refreshes tasks, events, focus and the library when another
 view changes them.
 
 What is not built yet: a native global-shortcut portal binding (the tray and
-`saturn toggle` are in), the Coach memory-synthesis pass, EPUB import,
-graph/insights, and the Omarchy plugin migration to the socket. The
-`.deb` recipe is wired and built in CI.
+`saturn toggle` are in), EPUB import, graph/insights, and the Omarchy plugin
+migration to the socket. The `.deb` recipe is wired and built in CI.
 
 ## Packaging
 
@@ -249,9 +249,7 @@ The deferred Omarchy-only code (`imap_provider`, `caldav_provider`,
   available, otherwise a user-bound `saturn toggle`.
 - **GPUI instead of GTK?** See the comparison above; GTK is the Ubuntu choice
   for v1, GPUI remains the option if one UI for all three platforms wins later.
-- **Tray vs hotkey:** whether the app is tray-first or hotkey-first on GNOME.
-- **Theme:** whether the GTK app reads the Omarchy palette when it is running on
-  Omarchy, or always follows the system/libadwaita theme.
+- **Tray vs hotkey:** deferred — whether the app is tray-first or hotkey-first on GNOME.
 
 ## Non-goals
 

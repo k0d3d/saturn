@@ -396,6 +396,14 @@ impl Rpc {
                 self.coach()?.set_model(&model)?;
                 Ok((json!({"model": model}), Vec::new()))
             }
+            "coach.memory" => {
+                self.coach()?.start_memory_refresh()?;
+                Ok((json!({"started": true}), vec!["coach.changed"]))
+            }
+            "coach.memories" => {
+                let memories = self.coach()?.memories()?;
+                Ok((json!({"memories": memories}), Vec::new()))
+            }
             _ => Err(CoreError::App {
                 code: -32601,
                 message: format!("Unknown method: {method}"),
@@ -612,6 +620,13 @@ mod tests {
         let response = call(&rpc, "coach.list", json!({}));
         assert!(response["result"]["sources"].as_array().unwrap().is_empty());
         assert_eq!(response["result"]["model"], COACH_MODEL);
+        let memories = call(&rpc, "coach.memories", json!({}));
+        assert!(
+            memories["result"]["memories"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

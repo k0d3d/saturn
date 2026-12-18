@@ -4,7 +4,7 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.5.2 card workspace + Coach.** The GTK app mirrors Saturn's
+Status: **v0.5.3 card workspace + Coach.** The GTK app mirrors Saturn's
 five-card layout: Tasks, Notepad, Focus, Events and Library, with the warm
 palette, date-grouped tasks, filters, tag meta, a daily note editor, a focus
 dial and editable library notes. Coach is ported: sources, review, moments,
@@ -56,8 +56,9 @@ UV_TOOL_BIN_DIR="$HOME/.local/share/saturn-tools/bin" \
 uv tool install --upgrade --with yt-dlp-ejs yt-dlp
 ```
 
-Coach in this build supports YouTube, PDF, TXT and Markdown sources. EPUB
-import and the plugin's model-synthesised memory pass are not ported yet.
+Coach in this build supports YouTube, PDF, TXT and Markdown sources, plus
+evidence-linked memory synthesis with ephemeral FTS5 context retrieval before
+reviews and after questions. EPUB import is not ported yet.
 **Watch moment** waits for the player, seeks to the first cited passage and
 pauses after the last. If streaming or seeking fails, Saturn requests just
 the cited range as a temporary clip and plays it in the same pane. Only
@@ -180,6 +181,8 @@ Mutations broadcast a notification to every connected view.
 | `coach.kept` | — | kept guidance grouped by source |
 | `coach.play` | `{id}` | resolves a video stream |
 | `coach.setModel` | `{model}` | `provider/model` |
+| `coach.memory` | — | refreshes grounded coaching memory |
+| `coach.memories` | — | active evidence-backed memories |
 | `coach.status` | — | `{busy, phase, message, play}` |
 
 Events: `tasks.changed`, `notes.changed`, `events.changed`, `focus.changed`,

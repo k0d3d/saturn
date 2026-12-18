@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ported Coach's evidence-linked memory-synthesis pass and ephemeral FTS5 context retrieval into `saturn-core`: reviews and follow-up questions now synthesize and refresh grounded memories from tasks, notes, daily notes, user statements and source focuses, cache unchanged batches by fingerprint, retire stale memories when cited records change, and expose `coach.memory` and `coach.memories` over JSON-RPC.
+
 - The Saturn agent skill now covers the standalone app too: detect the `saturn-core` daemon with `saturn-core status`, call its JSON-RPC API with `saturn-core call`, and never mix plugin and standalone writers. Install it with `scripts/install-opencode-skill.sh`.
 
 - Added back-navigation shortcuts: the mouse back button, Escape, Delete, Backspace, Alt+Backspace and Alt+Left step out of a task, the Coach pane or a dialog before hiding the workspace. Plain Delete and Backspace leave text editing alone.
