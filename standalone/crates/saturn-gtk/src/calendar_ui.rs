@@ -4,6 +4,7 @@
 //! and Due Tasks, with an inline right-hand Day Inspector.
 
 use crate::rpc::RpcClient;
+use crate::state;
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveTime, TimeZone};
 use gtk::prelude::*;
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use std::rc::Rc;
 
 const CHANNELS: &[&str] = &[
     "YouTube",
+    "Shorts",
     "TikTok",
     "X",
     "LinkedIn",
@@ -27,6 +29,65 @@ const PIPELINE_STAGES: &[(&str, &str)] = &[
     ("ready", "Ready"),
     ("published", "Published"),
 ];
+
+const STATUS_FILTERS: &[(&str, &str, Option<&str>)] = &[
+    ("all", "All", None),
+    ("open", "Open", None),
+    ("idea", "Idea", Some("#7fa6c4")),
+    ("scripted", "Scripted", Some("#e0a94f")),
+    ("production", "Production", Some("#b58fd6")),
+    ("ready", "Ready", Some("#5ec9a7")),
+    ("done", "Published / Done", Some("#6db577")),
+];
+
+pub fn content_status(event: &Value) -> &'static str {
+    match event["status"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "scripted" => "scripted",
+        "production" => "production",
+        "ready" => "ready",
+        "published" | "done" => "published",
+        _ => "idea",
+    }
+}
+
+pub fn status_dot_class(status: &str) -> &'static str {
+    match status {
+        "scripted" => "dot-scripted",
+        "production" => "dot-production",
+        "ready" => "dot-ready",
+        "published" => "dot-published",
+        _ => "dot-idea",
+    }
+}
+
+pub fn status_badge_class(status: &str) -> &'static str {
+    match status {
+        "scripted" => "status-badge-scripted",
+        "production" => "status-badge-production",
+        "ready" => "status-badge-ready",
+        "published" => "status-badge-published",
+        "done" => "status-badge-done",
+        "overdue" => "status-badge-overdue",
+        "open" => "status-badge-open",
+        _ => "status-badge-idea",
+    }
+}
+
+pub fn status_chip_class(status: &str) -> &'static str {
+    match status {
+        "scripted" => "cal-chip-scripted",
+        "production" => "cal-chip-production",
+        "ready" => "cal-chip-ready",
+        "published" => "cal-chip-published",
+        _ => "cal-chip-idea",
+    }
+}
 
 pub struct CalendarUi {
     root: gtk::Box,
@@ -45,6 +106,7 @@ pub struct CalendarUi {
     show_events: Cell<bool>,
     show_content: Cell<bool>,
     show_tasks: Cell<bool>,
+    status_filter: RefCell<String>,
     editing_id: RefCell<Option<String>>,
     editor_is_content: Cell<bool>,
     editor_stage: RefCell<String>,
@@ -56,6 +118,7 @@ pub struct CalendarUi {
     layer_events: gtk::ToggleButton,
     layer_content: gtk::ToggleButton,
     layer_tasks: gtk::ToggleButton,
+    status_filter_buttons: Vec<(String, gtk::ToggleButton, gtk::Label)>,
 
     // Main canvas
     main_stack: gtk::Stack,
@@ -164,6 +227,30 @@ pub fn build(
     toolbar.append(&add_event_btn);
     toolbar.append(&add_idea_btn);
     root.append(&toolbar);
+
+    // ---------- Status Filter Bar ----------
+    let saved_status = state::get_string("calendar_status_filter")
+        .filter(|s| STATUS_FILTERS.iter().any(|(k, _, _)| k == s))
+        .unwrap_or_else(|| "all".to_string());
+    let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    status_bar.add_css_class("status-filter-bar");
+    let status_bar_lbl = label("STATUS", "cal-weekday");
+    status_bar_lbl.set_valign(gtk::Align::Center);
+    status_bar_lbl.set_margin_end(4);
+    status_bar.append(&status_bar_lbl);
+    let mut status_filter_buttons = Vec::new();
+    for &(key, text, dot_color) in STATUS_FILTERS {
+        let btn = gtk::ToggleButton::new();
+        btn.add_css_class("status-pill");
+        btn.add_css_class(&format!("status-pill-{key}"));
+        btn.set_active(key == saved_status);
+        let lbl = gtk::Label::new(None);
+        lbl.set_markup(&status_pill_markup(text, dot_color, None));
+        btn.set_child(Some(&lbl));
+        status_bar.append(&btn);
+        status_filter_buttons.push((key.to_string(), btn, lbl));
+    }
+    root.append(&status_bar);
 
     // ---------- Body: Calendar Left + Day Inspector Right ----------
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 14);
@@ -339,7 +426,8 @@ pub fn build(
     let mut stage_buttons = Vec::new();
     for &(key, text) in PIPELINE_STAGES {
         let btn = gtk::ToggleButton::with_label(text);
-        btn.add_css_class("tag-pill");
+        btn.add_css_class("status-pill");
+        btn.add_css_class(&format!("status-pill-{key}"));
         btn.set_active(key == "idea");
         stage_flow.append(&btn);
         stage_buttons.push((key.to_string(), btn));
@@ -430,6 +518,7 @@ pub fn build(
         show_events: Cell::new(true),
         show_content: Cell::new(true),
         show_tasks: Cell::new(true),
+        status_filter: RefCell::new(saved_status),
         editing_id: RefCell::new(None),
         editor_is_content: Cell::new(true),
         editor_stage: RefCell::new("idea".to_string()),
@@ -439,6 +528,7 @@ pub fn build(
         layer_events,
         layer_content,
         layer_tasks,
+        status_filter_buttons,
         main_stack,
         month_grid,
         agenda_list,
@@ -563,6 +653,24 @@ impl CalendarUi {
             let ui = Rc::clone(self);
             self.layer_tasks.connect_toggled(move |b| {
                 ui.show_tasks.set(b.is_active());
+                ui.render();
+            });
+        }
+
+        // Status filter pills
+        for (key, btn, _) in self.status_filter_buttons.clone() {
+            let ui = Rc::clone(self);
+            btn.connect_toggled(move |b| {
+                if !b.is_active() {
+                    return;
+                }
+                *ui.status_filter.borrow_mut() = key.clone();
+                state::set_str("calendar_status_filter", &key);
+                for (other_key, other_btn, _) in &ui.status_filter_buttons {
+                    if other_key != &key && other_btn.is_active() {
+                        other_btn.set_active(false);
+                    }
+                }
                 ui.render();
             });
         }
@@ -755,6 +863,7 @@ impl CalendarUi {
         let month = self.visible_month.get();
         self.month_label
             .set_label(&month.format("%B %Y").to_string());
+        self.update_status_counts();
         if self.agenda_mode.get() {
             self.render_agenda();
         } else {
@@ -763,8 +872,8 @@ impl CalendarUi {
         self.render_day_inspector();
     }
 
-    fn items_by_date(&self) -> BTreeMap<NaiveDate, Vec<CalendarEntry>> {
-        let mut map: BTreeMap<NaiveDate, Vec<CalendarEntry>> = BTreeMap::new();
+    fn all_layer_entries(&self) -> Vec<(NaiveDate, CalendarEntry)> {
+        let mut out = Vec::new();
         for ev in self.events.borrow().iter() {
             if ev["archived"].as_bool().unwrap_or(false) {
                 continue;
@@ -777,9 +886,7 @@ impl CalendarUi {
                 continue;
             }
             let Some(date) = event_date(ev) else { continue };
-            map.entry(date)
-                .or_default()
-                .push(CalendarEntry::Event(ev.clone()));
+            out.push((date, CalendarEntry::Event(ev.clone())));
         }
         if self.show_tasks.get() {
             for task in self.tasks.borrow().iter() {
@@ -792,9 +899,31 @@ impl CalendarUi {
                 else {
                     continue;
                 };
-                map.entry(due)
-                    .or_default()
-                    .push(CalendarEntry::Task(task.clone()));
+                out.push((due, CalendarEntry::Task(task.clone())));
+            }
+        }
+        out
+    }
+
+    fn update_status_counts(&self) {
+        let entries = self.all_layer_entries();
+        for (key, _, lbl) in &self.status_filter_buttons {
+            let count = entries
+                .iter()
+                .filter(|(_, entry)| matches_status_filter(key, entry))
+                .count();
+            if let Some(&(_, text, dot_color)) = STATUS_FILTERS.iter().find(|(k, _, _)| k == key) {
+                lbl.set_markup(&status_pill_markup(text, dot_color, Some(count)));
+            }
+        }
+    }
+
+    fn items_by_date(&self) -> BTreeMap<NaiveDate, Vec<CalendarEntry>> {
+        let status_filter = self.status_filter.borrow().clone();
+        let mut map: BTreeMap<NaiveDate, Vec<CalendarEntry>> = BTreeMap::new();
+        for (date, entry) in self.all_layer_entries() {
+            if matches_status_filter(&status_filter, &entry) {
+                map.entry(date).or_default().push(entry);
             }
         }
         map
@@ -843,30 +972,32 @@ impl CalendarUi {
                         CalendarEntry::Event(ev) => {
                             let is_content = ev["kind"].as_str() == Some("content");
                             let title = ev["title"].as_str().unwrap_or("Event");
-                            let text = if is_content {
+                            if is_content {
+                                let status = content_status(ev);
                                 let ch = ev["channel"].as_str().unwrap_or("");
-                                if ch.is_empty() {
-                                    title.to_string()
+                                let prefix = if status == "published" { "✓ " } else { "" };
+                                let text = if ch.is_empty() {
+                                    format!("{prefix}{title}")
                                 } else {
-                                    format!("[{ch}] {title}")
-                                }
+                                    format!("{prefix}[{ch}] {title}")
+                                };
+                                let lbl = label(&text, "cal-chip");
+                                lbl.add_css_class(status_chip_class(status));
+                                lbl
                             } else {
-                                title.to_string()
-                            };
-                            let lbl = label(&text, "cal-chip");
-                            lbl.add_css_class(if is_content {
-                                "cal-chip-content"
-                            } else {
-                                "cal-chip-event"
-                            });
-                            lbl
+                                let lbl = label(title, "cal-chip");
+                                lbl.add_css_class("cal-chip-event");
+                                lbl
+                            }
                         }
                         CalendarEntry::Task(task) => {
                             let done = task["done"].as_bool().unwrap_or(false);
                             let title = task["title"].as_str().unwrap_or("Task");
                             let prefix = if done { "✓ " } else { "○ " };
                             let lbl = label(&format!("{prefix}{title}"), "cal-chip");
-                            if !done && date < today {
+                            if done {
+                                lbl.add_css_class("cal-chip-task-done");
+                            } else if date < today {
                                 lbl.add_css_class("cal-chip-overdue");
                             } else {
                                 lbl.add_css_class("cal-chip-task");
@@ -999,30 +1130,38 @@ impl CalendarUi {
                 box_row.set_margin_start(8);
                 box_row.set_margin_end(8);
 
+                let status = if is_content {
+                    Some(content_status(ev))
+                } else {
+                    None
+                };
                 let dot = label(
                     "●",
-                    if is_content {
-                        "dot-content"
-                    } else {
-                        "dot-event"
+                    match status {
+                        Some(st) => status_dot_class(st),
+                        None => "dot-event",
                     },
                 );
                 dot.set_valign(gtk::Align::Center);
 
-                let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 col.set_hexpand(true);
                 let title = label(ev["title"].as_str().unwrap_or("Event"), "task-title");
                 title.set_wrap(true);
                 title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
                 col.append(&title);
 
+                let meta_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                if let Some(st) = status {
+                    let badge = label(&st.to_uppercase(), "status-badge");
+                    badge.add_css_class(status_badge_class(st));
+                    badge.set_valign(gtk::Align::Center);
+                    meta_row.append(&badge);
+                }
                 let mut meta = Vec::new();
                 if is_content {
                     if let Some(ch) = ev["channel"].as_str().filter(|s| !s.is_empty()) {
                         meta.push(ch.to_string());
-                    }
-                    if let Some(st) = ev["status"].as_str().filter(|s| !s.is_empty()) {
-                        meta.push(st.to_uppercase());
                     }
                 }
                 if ev["all_day"].as_bool().unwrap_or(false) {
@@ -1037,7 +1176,12 @@ impl CalendarUi {
                     meta.push("linked note".to_string());
                 }
                 if !meta.is_empty() {
-                    col.append(&label(&meta.join(" · "), "task-meta"));
+                    let meta_lbl = label(&meta.join(" · "), "task-meta");
+                    meta_lbl.set_valign(gtk::Align::Center);
+                    meta_row.append(&meta_lbl);
+                }
+                if status.is_some() || !meta.is_empty() {
+                    col.append(&meta_row);
                 }
 
                 let edit_btn = gtk::Button::with_label("Edit");
@@ -1085,7 +1229,7 @@ impl CalendarUi {
                     }
                 });
 
-                let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 col.set_hexpand(true);
                 let title = label(task["title"].as_str().unwrap_or("Task"), "task-title");
                 if done {
@@ -1094,7 +1238,25 @@ impl CalendarUi {
                 title.set_wrap(true);
                 title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
                 col.append(&title);
-                col.append(&label("TASK", "task-meta"));
+                let today = Local::now().date_naive();
+                let overdue = !done
+                    && task["due"]
+                        .as_str()
+                        .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+                        .is_some_and(|d| d < today);
+                let meta_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let (badge_text, badge_key) = if done {
+                    ("DONE", "done")
+                } else if overdue {
+                    ("OVERDUE", "overdue")
+                } else {
+                    ("OPEN", "open")
+                };
+                let badge = label(badge_text, "status-badge");
+                badge.add_css_class(status_badge_class(badge_key));
+                meta_row.append(&badge);
+                meta_row.append(&label("TASK", "task-meta"));
+                col.append(&meta_row);
 
                 box_row.append(&check);
                 box_row.append(&col);
@@ -1362,6 +1524,47 @@ enum CalendarEntry {
     Task(Value),
 }
 
+fn matches_status_filter(filter: &str, entry: &CalendarEntry) -> bool {
+    match filter {
+        "all" => true,
+        "open" => match entry {
+            CalendarEntry::Event(ev) => {
+                if ev["kind"].as_str() == Some("content") {
+                    content_status(ev) != "published"
+                } else {
+                    true
+                }
+            }
+            CalendarEntry::Task(task) => !task["done"].as_bool().unwrap_or(false),
+        },
+        "done" => match entry {
+            CalendarEntry::Event(ev) => {
+                ev["kind"].as_str() == Some("content") && content_status(ev) == "published"
+            }
+            CalendarEntry::Task(task) => task["done"].as_bool().unwrap_or(false),
+        },
+        stage @ ("idea" | "scripted" | "production" | "ready") => match entry {
+            CalendarEntry::Event(ev) => {
+                ev["kind"].as_str() == Some("content") && content_status(ev) == stage
+            }
+            CalendarEntry::Task(_) => false,
+        },
+        _ => true,
+    }
+}
+
+fn status_pill_markup(text: &str, dot_color: Option<&str>, count: Option<usize>) -> String {
+    let mut out = String::new();
+    if let Some(color) = dot_color {
+        out.push_str(&format!("<span foreground=\"{color}\">●</span> "));
+    }
+    out.push_str(text);
+    if let Some(n) = count {
+        out.push_str(&format!(" <span foreground=\"#7f7462\">{n}</span>"));
+    }
+    out
+}
+
 fn event_date(event: &Value) -> Option<NaiveDate> {
     event["start"]
         .as_i64()
@@ -1384,4 +1587,50 @@ fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build();
     scroll.set_has_frame(false);
     scroll
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_content_statuses() {
+        assert_eq!(content_status(&json!({"status": "idea"})), "idea");
+        assert_eq!(content_status(&json!({"status": "SCRIPTED"})), "scripted");
+        assert_eq!(
+            content_status(&json!({"status": "production"})),
+            "production"
+        );
+        assert_eq!(content_status(&json!({"status": "ready"})), "ready");
+        assert_eq!(content_status(&json!({"status": "published"})), "published");
+        assert_eq!(content_status(&json!({"status": "done"})), "published");
+        assert_eq!(content_status(&json!({})), "idea");
+    }
+
+    #[test]
+    fn filters_calendar_entries_by_status() {
+        let idea = CalendarEntry::Event(json!({"kind": "content", "status": "idea"}));
+        let ready = CalendarEntry::Event(json!({"kind": "content", "status": "ready"}));
+        let published = CalendarEntry::Event(json!({"kind": "content", "status": "published"}));
+        let plain = CalendarEntry::Event(json!({"title": "Sync"}));
+        let open_task = CalendarEntry::Task(json!({"title": "Do it", "done": false}));
+        let done_task = CalendarEntry::Task(json!({"title": "Done", "done": true}));
+
+        assert!(matches_status_filter("all", &idea));
+        assert!(matches_status_filter("open", &idea));
+        assert!(matches_status_filter("open", &ready));
+        assert!(!matches_status_filter("open", &published));
+        assert!(matches_status_filter("open", &plain));
+        assert!(matches_status_filter("open", &open_task));
+        assert!(!matches_status_filter("open", &done_task));
+
+        assert!(matches_status_filter("ready", &ready));
+        assert!(!matches_status_filter("ready", &idea));
+        assert!(!matches_status_filter("ready", &open_task));
+
+        assert!(matches_status_filter("done", &published));
+        assert!(matches_status_filter("done", &done_task));
+        assert!(!matches_status_filter("done", &idea));
+        assert!(!matches_status_filter("done", &open_task));
+    }
 }

@@ -674,8 +674,34 @@ row.note-card-active {
 }
 
 .cal-chip-content {
-  background-color: rgba(132, 184, 168, 0.18);
-  color: #a9dbcb;
+  background-color: rgba(127, 166, 196, 0.16);
+  color: #b4d2e8;
+}
+
+.cal-chip-idea {
+  background-color: rgba(127, 166, 196, 0.16);
+  color: #b4d2e8;
+}
+
+.cal-chip-scripted {
+  background-color: rgba(224, 169, 79, 0.20);
+  color: #f4d396;
+}
+
+.cal-chip-production {
+  background-color: rgba(181, 143, 214, 0.20);
+  color: #dec7f5;
+}
+
+.cal-chip-ready {
+  background-color: rgba(94, 201, 167, 0.24);
+  color: #93edd0;
+  font-weight: 600;
+}
+
+.cal-chip-published {
+  background-color: rgba(109, 181, 119, 0.15);
+  color: #9ad4a2;
 }
 
 .cal-chip-event {
@@ -684,8 +710,13 @@ row.note-card-active {
 }
 
 .cal-chip-task {
-  background-color: rgba(255, 255, 255, 0.07);
-  color: #d7ccb8;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #dfd5c3;
+}
+
+.cal-chip-task-done {
+  background-color: rgba(109, 181, 119, 0.12);
+  color: #8ab590;
 }
 
 .cal-chip-overdue {
@@ -741,8 +772,138 @@ row.note-card-active {
   color: @sat_text;
 }
 
-.dot-content {
-  color: @sat_info;
+.status-filter-bar {
+  padding: 2px 0 2px 0;
+}
+
+.status-pill {
+  background-color: rgba(255, 255, 255, 0.035);
+  border: 1px solid @sat_line;
+  border-radius: 999px;
+  box-shadow: none;
+  color: @sat_muted;
+  font-family: "Fira Code", monospace;
+  font-size: 10.5px;
+  padding: 3px 10px;
+}
+
+.status-pill:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: @sat_text;
+}
+
+.status-pill-all:checked,
+.status-pill-open:checked {
+  background-color: rgba(239, 231, 216, 0.13);
+  border-color: rgba(239, 231, 216, 0.35);
+  color: @sat_text;
+  font-weight: 600;
+}
+
+.status-pill-idea:checked {
+  background-color: rgba(127, 166, 196, 0.20);
+  border-color: rgba(127, 166, 196, 0.55);
+  color: #b4d2e8;
+  font-weight: 600;
+}
+
+.status-pill-scripted:checked {
+  background-color: rgba(224, 169, 79, 0.22);
+  border-color: rgba(224, 169, 79, 0.55);
+  color: #f4d396;
+  font-weight: 600;
+}
+
+.status-pill-production:checked {
+  background-color: rgba(181, 143, 214, 0.22);
+  border-color: rgba(181, 143, 214, 0.55);
+  color: #dec7f5;
+  font-weight: 600;
+}
+
+.status-pill-ready:checked {
+  background-color: rgba(94, 201, 167, 0.24);
+  border-color: rgba(94, 201, 167, 0.60);
+  color: #93edd0;
+  font-weight: 600;
+}
+
+.status-pill-done:checked,
+.status-pill-published:checked {
+  background-color: rgba(109, 181, 119, 0.20);
+  border-color: rgba(109, 181, 119, 0.55);
+  color: #9ad4a2;
+  font-weight: 600;
+}
+
+.status-badge {
+  font-family: "Fira Code", monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.status-badge-idea {
+  background-color: rgba(127, 166, 196, 0.16);
+  color: #b4d2e8;
+}
+
+.status-badge-scripted {
+  background-color: rgba(224, 169, 79, 0.20);
+  color: #f4d396;
+}
+
+.status-badge-production {
+  background-color: rgba(181, 143, 214, 0.20);
+  color: #dec7f5;
+}
+
+.status-badge-ready {
+  background-color: rgba(94, 201, 167, 0.24);
+  color: #93edd0;
+}
+
+.status-badge-published,
+.status-badge-done {
+  background-color: rgba(109, 181, 119, 0.18);
+  color: #9ad4a2;
+}
+
+.status-badge-overdue {
+  background-color: rgba(207, 102, 84, 0.22);
+  color: #f2a294;
+}
+
+.status-badge-open {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: @sat_muted;
+}
+
+.dot-content,
+.dot-idea {
+  color: #7fa6c4;
+  font-size: 10px;
+}
+
+.dot-scripted {
+  color: #e0a94f;
+  font-size: 10px;
+}
+
+.dot-production {
+  color: #b58fd6;
+  font-size: 10px;
+}
+
+.dot-ready {
+  color: #5ec9a7;
+  font-size: 10px;
+}
+
+.dot-published {
+  color: #6db577;
   font-size: 10px;
 }
 

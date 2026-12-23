@@ -4,7 +4,7 @@ The non-Omarchy Saturn app. A Rust core owns the workspace and exposes a
 versioned JSON-RPC socket; a GTK4 + libadwaita view draws it. No Qt, no Python,
 no webview.
 
-Status: **v0.6.0 4-space studio (Today · Notes · Calendar · Coach).** The GTK
+Status: **v0.6.1 4-space studio (Today · Notes · Calendar · Coach).** The GTK
 app uses Saturn's warm editorial palette across four dedicated spaces:
 - **Today** — 3-column command center with date-grouped Tasks, Quick Daily
   Capture, Focus dial, and a full-height Schedule & Content feed.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added status filter pills with live counts (`All`, `Open`, `Idea`, `Scripted`, `Production`, `Ready`, `Published / Done`) and semantic status colors across the Calendar month grid, Day Inspector, Agenda, and Today Schedule card, plus a `Shorts` channel preset.
+
 - Major standalone UX/UI upgrade (`v0.6.0`) — evolved the shell into a 4-space native studio (**Today · Notes · Calendar · Coach**):
   - **Notes Studio:** Replaced the cramped bottom-right Library card and modal note dialog with a dedicated 2-pane Obsidian-style studio featuring instant search, tag pills, Daily notes filter, snippet + image thumbnail cards, Reading / Split / Edit Markdown modes (`Ctrl+E`), live editor syntax styling, formatting toolbar, clickable `- [ ]` checklists, and `Ctrl+V` pasted images stored under `~/.local/share/saturn/assets/`.
   - **Calendar & Content Pipeline:** Upgraded Events into a full Month + Agenda calendar with toggleable **Content Ideas**, **Events**, and **Due Tasks** layers, inline Day Inspector, task scheduling onto dates, and structured Content Idea fields (`kind: "content"`, `channel`, `status`, `notes`, `noteId`) exposed over JSON-RPC (`events.add`, `events.set`, `events.archive`, `notes.archive`, `notes.restore`) for AI agents to inspect and run content pipelines.

@@ -1712,29 +1712,37 @@ impl App {
                 outer.set_margin_bottom(6);
                 outer.set_margin_start(8);
                 outer.set_margin_end(8);
+                let status = if is_content {
+                    Some(calendar_ui::content_status(&event))
+                } else {
+                    None
+                };
                 let dot = label(
                     "●",
-                    if is_content {
-                        "dot-content"
-                    } else {
-                        "dot-event"
+                    match status {
+                        Some(st) => calendar_ui::status_dot_class(st),
+                        None => "dot-event",
                     },
                 );
                 dot.set_valign(gtk::Align::Center);
-                let line = gtk::Box::new(gtk::Orientation::Vertical, 1);
+                let line = gtk::Box::new(gtk::Orientation::Vertical, 3);
                 line.set_hexpand(true);
                 let event_title = label(event["title"].as_str().unwrap_or("Event"), "task-title");
                 event_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 event_title.set_width_chars(1);
                 event_title.set_hexpand(true);
                 line.append(&event_title);
+                let meta_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                if let Some(st) = status {
+                    let badge = label(&st.to_uppercase(), "status-badge");
+                    badge.add_css_class(calendar_ui::status_badge_class(st));
+                    badge.set_valign(gtk::Align::Center);
+                    meta_row.append(&badge);
+                }
                 let mut meta_parts = Vec::new();
                 if is_content {
                     if let Some(ch) = event["channel"].as_str().filter(|s| !s.is_empty()) {
                         meta_parts.push(ch.to_string());
-                    }
-                    if let Some(st) = event["status"].as_str().filter(|s| !s.is_empty()) {
-                        meta_parts.push(st.to_uppercase());
                     }
                 }
                 if let Some(m) = moment {
@@ -1747,7 +1755,14 @@ impl App {
                     };
                     meta_parts.push(t);
                 }
-                line.append(&label(&meta_parts.join(" · "), "task-meta"));
+                if !meta_parts.is_empty() {
+                    let meta_lbl = label(&meta_parts.join(" · "), "task-meta");
+                    meta_lbl.set_valign(gtk::Align::Center);
+                    meta_row.append(&meta_lbl);
+                }
+                if status.is_some() || !meta_parts.is_empty() {
+                    line.append(&meta_row);
+                }
                 outer.append(&dot);
                 outer.append(&line);
                 if let Some(m) = moment {
